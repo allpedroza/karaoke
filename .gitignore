@@ -44,3 +44,9 @@ melody-service/cache/
 melody-service/__pycache__/
 melody-service/*.pyc
 melody-service/*.egg-info/
+
+# Local karaoke session database and SQLite sidecars
+/backend/karaoke.db
+/backend/karaoke.db-journal
+/backend/karaoke.db-wal
+/backend/karaoke.db-shm
