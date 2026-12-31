@@ -2,6 +2,7 @@
 // Usa arquivos de áudio se disponíveis, senão gera sons via Web Audio API
 
 let audioContext: AudioContext | null = null;
+let soundSession = 0;
 let currentAudio: HTMLAudioElement | null = null;
 let drumRollAudio: HTMLAudioElement | null = null;
 let drumRollSource: AudioBufferSourceNode | null = null;
@@ -33,7 +34,9 @@ async function checkAudioFile(path: string): Promise<boolean> {
 }
 
 async function playAudioFile(path: string): Promise<boolean> {
+  const session = soundSession;
   const exists = await checkAudioFile(path);
+  if (soundSession !== session) return false;
   if (!exists) return false;
 
   return new Promise((resolve) => {
@@ -173,8 +176,9 @@ export async function playDrumRoll(durationMs: number = 3000): Promise<void> {
 export async function playApplause(intensity: 'high' | 'medium' | 'low', durationMs: number = 4000): Promise<void> {
   // Tentar usar arquivo de áudio primeiro
   const filename = intensity === 'high' ? 'applause-high.mp3' : 'applause-medium.mp3';
+  const session = soundSession;
   const played = await playAudioFile(`/sounds/${filename}`);
-  if (played) return;
+  if (played || session !== soundSession) return;
 
   // Fallback: gerar som
   const ctx = getAudioContext();
@@ -249,127 +253,10 @@ export async function playApplause(intensity: 'high' | 'medium' | 'low', duratio
 }
 
 // ============================================
-// VAIAS
-// ============================================
-export async function playBoos(durationMs: number = 3000): Promise<void> {
-  // Tentar usar arquivo de áudio primeiro
-  const played = await playAudioFile('/sounds/boos.mp3');
-  if (played) return;
-
-  // Fallback: gerar som
-  const ctx = getAudioContext();
-  const duration = durationMs / 1000;
-  const bufferSize = ctx.sampleRate * duration;
-  const buffer = ctx.createBuffer(2, bufferSize, ctx.sampleRate);
-  const leftData = buffer.getChannelData(0);
-  const rightData = buffer.getChannelData(1);
-
-  const numVoices = 5;
-  for (let voice = 0; voice < numVoices; voice++) {
-    const baseFreq = 150 + Math.random() * 50;
-    const voiceOffset = Math.random() * 0.2;
-    const pan = (Math.random() - 0.5) * 1.5;
-
-    for (let i = 0; i < bufferSize; i++) {
-      const t = i / ctx.sampleRate + voiceOffset;
-      const progress = t / duration;
-
-      let envelope = 1;
-      if (progress < 0.15) envelope = progress / 0.15;
-      else if (progress > 0.8) envelope = (1 - progress) / 0.2;
-
-      const freq = baseFreq * (1 - progress * 0.2);
-      const fundamental = Math.sin(2 * Math.PI * freq * t);
-      const harmonic2 = Math.sin(2 * Math.PI * freq * 2 * t) * 0.5;
-      const harmonic3 = Math.sin(2 * Math.PI * freq * 3 * t) * 0.25;
-      const vibrato = 1 + Math.sin(2 * Math.PI * 5 * t) * 0.02;
-
-      const sample = (fundamental + harmonic2 + harmonic3) * envelope * 0.15 * vibrato / numVoices;
-      const leftGain = 0.5 + pan * 0.3;
-      const rightGain = 0.5 - pan * 0.3;
-      leftData[i] += sample * leftGain;
-      rightData[i] += sample * rightGain;
-    }
-  }
-
-  const source = ctx.createBufferSource();
-  source.buffer = buffer;
-
-  const gainNode = ctx.createGain();
-  gainNode.gain.value = 0.5;
-
-  source.connect(gainNode);
-  gainNode.connect(ctx.destination);
-  source.start();
-
-  return new Promise(resolve => setTimeout(resolve, durationMs));
-}
-
-// ============================================
-// WOMP WOMP WOMP (fracasso)
-// ============================================
-export async function playWompWomp(): Promise<void> {
-  // Tentar usar arquivo de áudio primeiro
-  const played = await playAudioFile('/sounds/womp-womp.mp3');
-  if (played) return;
-
-  // Fallback: gerar som (sad trombone style)
-  const ctx = getAudioContext();
-  const oscillator = ctx.createOscillator();
-  const gainNode = ctx.createGain();
-
-  oscillator.type = 'sawtooth';
-  oscillator.connect(gainNode);
-  gainNode.connect(ctx.destination);
-
-  const now = ctx.currentTime;
-
-  // Três "womps" descendentes (estilo trombone triste)
-  oscillator.frequency.setValueAtTime(350, now);
-  oscillator.frequency.exponentialRampToValueAtTime(175, now + 0.4);
-
-  oscillator.frequency.setValueAtTime(300, now + 0.6);
-  oscillator.frequency.exponentialRampToValueAtTime(150, now + 1.0);
-
-  oscillator.frequency.setValueAtTime(250, now + 1.2);
-  oscillator.frequency.exponentialRampToValueAtTime(90, now + 1.8);
-
-  // Envelope de volume
-  gainNode.gain.setValueAtTime(0, now);
-  gainNode.gain.linearRampToValueAtTime(0.25, now + 0.05);
-  gainNode.gain.linearRampToValueAtTime(0.08, now + 0.4);
-
-  gainNode.gain.linearRampToValueAtTime(0.2, now + 0.65);
-  gainNode.gain.linearRampToValueAtTime(0.06, now + 1.0);
-
-  gainNode.gain.linearRampToValueAtTime(0.15, now + 1.25);
-  gainNode.gain.exponentialRampToValueAtTime(0.01, now + 2.0);
-
-  oscillator.start(now);
-  oscillator.stop(now + 2.2);
-
-  return new Promise(resolve => setTimeout(resolve, 2200));
-}
-
-// ============================================
-// FUNÇÃO PRINCIPAL - TOCAR SOM BASEADO NO SCORE
-// ============================================
-export async function playScoreSound(score: number): Promise<void> {
-  if (score >= 80) {
-    await playApplause('high', 5000);
-  } else if (score >= 60) {
-    await playApplause('medium', 3500);
-  } else if (score >= 50) {
-    await playWompWomp();
-  } else {
-    await playBoos(2500);
-  }
-}
-
-// ============================================
 // PARAR TODOS OS SONS
 // ============================================
 export function stopAllSounds(): void {
+  soundSession++;
   // Parar rufar de tambores
   stopDrumRoll();
 

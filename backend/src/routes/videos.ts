@@ -1,13 +1,13 @@
 import { Router, Request, Response } from 'express';
 import { SONG_CATALOG, getSongByCode, searchSongs, getSongsByLanguage, KaraokeSong, addSongToCatalog, getNextCode } from '../data/songCatalog.js';
-import { hasMelodyMap } from '../data/database.js';
-import { processMelodyInBackground } from '../services/melodyService.js';
+import { hasMelodyMap, listMelodyMaps } from '../data/database.js';
+import { warmGuide } from '../services/guideService.js';
 
 export const videosRoutes = Router();
 
 // Converter KaraokeSong para formato do frontend
-function toVideoFormat(song: KaraokeSong, includeMelodyStatus = false) {
-  const base = {
+function toVideoFormat(song: KaraokeSong, mapped = false) {
+  return {
     id: song.youtubeId,
     code: song.code,
     title: `${song.song} - ${song.artist} (Karaokê)`,
@@ -18,27 +18,24 @@ function toVideoFormat(song: KaraokeSong, includeMelodyStatus = false) {
     genre: song.genre,
     duration: song.duration,
     hasOriginal: !!song.OriginalSongId,
+    hasMelodyMap: mapped,
   };
+}
 
-  if (includeMelodyStatus) {
-    return {
-      ...base,
-      hasMelodyMap: hasMelodyMap(song.code),
-    };
-  }
-
-  return base;
+function toVideoList(songs: KaraokeSong[]) {
+  const saved = new Set(listMelodyMaps().map(map => map.song_code));
+  return songs.map(song => toVideoFormat(song, saved.has(song.code)));
 }
 
 // Listar todas as músicas
 videosRoutes.get('/catalog', (_req: Request, res: Response) => {
-  const videos = SONG_CATALOG.map(song => toVideoFormat(song));
+  const videos = toVideoList(SONG_CATALOG);
   res.json(videos);
 });
 
 // Buscar músicas populares (primeiras 8)
 videosRoutes.get('/popular', (_req: Request, res: Response) => {
-  const popular = SONG_CATALOG.slice(0, 8).map(song => toVideoFormat(song));
+  const popular = toVideoList(SONG_CATALOG.slice(0, 8));
   res.json(popular);
 });
 
@@ -53,12 +50,8 @@ videosRoutes.get('/code/:code', (req: Request, res: Response) => {
     return;
   }
 
-  // Dispara processamento de melodia em background (não bloqueia a resposta)
-  if (song.OriginalSongId && !hasMelodyMap(code)) {
-    processMelodyInBackground(code);
-  }
-
-  res.json(toVideoFormat(song, true));
+  warmGuide(song);
+  res.json(toVideoFormat(song, hasMelodyMap(song.code)));
 });
 
 // Buscar músicas por query
@@ -66,18 +59,18 @@ videosRoutes.get('/search', (req: Request, res: Response) => {
   const query = (req.query.q as string) || '';
 
   if (!query.trim()) {
-    res.json(SONG_CATALOG.map(song => toVideoFormat(song)));
+    res.json(toVideoList(SONG_CATALOG));
     return;
   }
 
-  const results = searchSongs(query).map(song => toVideoFormat(song));
+  const results = toVideoList(searchSongs(query));
   res.json(results);
 });
 
 // Buscar músicas por idioma
 videosRoutes.get('/language/:lang', (req: Request, res: Response) => {
   const lang = req.params.lang as 'pt-BR' | 'en' | 'es';
-  const songs = getSongsByLanguage(lang).map(song => toVideoFormat(song));
+  const songs = toVideoList(getSongsByLanguage(lang));
   res.json(songs);
 });
 

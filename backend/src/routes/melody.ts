@@ -17,6 +17,8 @@ import {
   isMelodyServiceAvailable,
 } from '../services/melodyService.js';
 
+import { guideStatus, prepareGuide, preparingGuide, publishGuide } from '../services/guideService.js';
+
 const router = Router();
 
 // URL do serviço de extração de melodia (Python)
@@ -191,12 +193,41 @@ router.post('/sync', async (_req: Request, res: Response) => {
 // ROTAS DINÂMICAS (devem vir DEPOIS das estáticas)
 // ============================================
 
+// Preparação idempotente. A consulta de status nunca reinicia uma falha.
+router.post('/:songCode/prepare', async (req, res, next) => {
+  const song = getSongByCode(req.params.songCode);
+  if (!song) return res.status(404).json({ error: 'Música não encontrada.' });
+  try {
+    const state = await prepareGuide(song);
+    res.status(state.status === 'processing' ? 202 : 200).json(state);
+  } catch (err) { next(err); }
+});
+
+router.get('/:songCode/prepare', (req, res) => {
+  const song = getSongByCode(req.params.songCode);
+  if (!song) return res.status(404).json({ error: 'Música não encontrada.' });
+  res.set('Cache-Control', 'no-store').json(guideStatus(song.code));
+});
+
+// A importação pelo player envia apenas o mapa extraído no navegador.
+router.post('/:songCode/guide', (req, res) => {
+  const song = getSongByCode(req.params.songCode);
+  if (!song) return res.status(404).json({ error: 'Música não encontrada.' });
+  const existing = guideStatus(song.code);
+  if (existing.status === 'completed' || existing.status === 'processing') {
+    return res.status(409).json({ error: 'Já existe uma guia ou uma preparação em curso para esta música.' });
+  }
+  const result = publishGuide(song, req.body);
+  if (result.status === 'error') return res.status(422).json({ error: result.message });
+  res.status(201).json(result);
+});
+
 // GET /api/melody/:songCode/exists - Verificar se melody map existe
 router.get('/:songCode/exists', (req: Request, res: Response) => {
   const { songCode } = req.params;
 
   const exists = hasMelodyMap(songCode);
-  const processing = isMelodyMapProcessing(songCode);
+  const processing = isMelodyMapProcessing(songCode) || preparingGuide(songCode);
 
   res.json({ exists, processing });
 });

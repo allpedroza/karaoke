@@ -1,9 +1,11 @@
-import { useState } from 'react';
-import { Star, Music2, FileText, Zap, RotateCcw, Home, ChevronDown, ChevronUp, SkipForward } from 'lucide-react';
+import { useEffect } from 'react';
+import { Music2, FileText, Activity, Mic, Clock, RotateCcw, Home, SkipForward } from 'lucide-react';
 import { PerformanceEvaluation, KaraokeVideo, QueueItem } from '../types';
+import { playApplause, stopAllSounds } from '../services/soundEffects';
 
 interface ResultsViewProps {
-  evaluation: PerformanceEvaluation;
+  evaluation: PerformanceEvaluation | null;
+  playerName: string;
   video: KaraokeVideo;
   onTryAgain: () => void;
   onNewSong: () => void;
@@ -11,146 +13,37 @@ interface ResultsViewProps {
   onPlayNextFromQueue: () => void;
 }
 
-export function ResultsView({ evaluation, video, onTryAgain, onNewSong, queue, onPlayNextFromQueue }: ResultsViewProps) {
-  const [showDetails, setShowDetails] = useState(false);
-
-  const getScoreColor = (score: number): string => {
-    if (score >= 80) return 'text-green-400';
-    if (score >= 60) return 'text-yellow-400';
-    if (score >= 40) return 'text-orange-400';
-    return 'text-red-400';
-  };
-
-  const getScoreEmoji = (score: number): string => {
-    if (score >= 90) return '🌟';
-    if (score >= 80) return '🎉';
-    if (score >= 70) return '👏';
-    if (score >= 60) return '👍';
-    if (score >= 50) return '💪';
-    return '🎤';
-  };
-
-  const getScoreLabel = (score: number): string => {
-    if (score >= 90) return 'Extraordinário!';
-    if (score >= 80) return 'Excelente!';
-    if (score >= 70) return 'Muito Bom!';
-    if (score >= 60) return 'Bom!';
-    if (score >= 50) return 'Regular';
-    return 'Continue Praticando';
-  };
+export function ResultsView({ evaluation, playerName, video, onTryAgain, onNewSong, queue, onPlayNextFromQueue }: ResultsViewProps) {
+  const score = evaluation?.overallScore ?? null;
+  const seconds = evaluation?.vocalSeconds;
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void playApplause(score !== null && score >= 80 ? 'high' : 'medium', 2200).catch(() => {});
+    }, 250);
+    return () => { clearTimeout(timer); stopAllSounds(); };
+  }, [score]);
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="text-center mb-8">
-        <p className="text-karaoke-accent font-mono mb-2">#{video.code}</p>
-        <h2 className="text-2xl font-bold text-theme mb-2">
-          Como foi o seu show
-        </h2>
-        <p className="text-theme-muted">
-          {video.song} - {video.artist}
-        </p>
-      </div>
-
-      {/* Score Principal + Mensagem de Encorajamento */}
+    <div className="max-w-2xl mx-auto space-y-5">
       <div className="card text-center py-8">
-        <div className="score-reveal">
-          <div className="text-6xl mb-4">{getScoreEmoji(evaluation.overallScore)}</div>
-          <div className={`text-7xl font-bold ${getScoreColor(evaluation.overallScore)} mb-2`}>
-            {evaluation.overallScore}
-          </div>
-          <div className="text-2xl text-theme-muted mb-4">
-            {getScoreLabel(evaluation.overallScore)}
-          </div>
-          <div className="flex justify-center gap-1 mb-6">
-            {[...Array(5)].map((_, i) => (
-              <Star
-                key={i}
-                className={`w-8 h-8 ${
-                  i < Math.round(evaluation.overallScore / 20)
-                    ? 'text-yellow-400 fill-yellow-400'
-                    : 'text-gray-600'
-                }`}
-              />
-            ))}
-          </div>
-
-          {/* Mensagem de Encorajamento - Logo abaixo do score */}
-          <div className="max-w-lg mx-auto px-4 py-4 rounded-xl bg-gradient-to-r from-karaoke-accent/20 to-purple-500/20 border border-karaoke-accent/30">
-            <p className="text-lg text-theme font-medium">
-              {evaluation.encouragement}
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Resumo das Dimensões (Barras) */}
-      <div className="card">
-        <div className="grid grid-cols-3 gap-4 mb-4">
-          <ScoreBar
-            icon={<Music2 className="w-5 h-5" />}
-            label="Tom"
-            score={evaluation.dimensions.pitch.score}
-            color="green"
-          />
-          <ScoreBar
-            icon={<FileText className="w-5 h-5" />}
-            label="Letra"
-            score={evaluation.dimensions.lyrics.score}
-            color="blue"
-          />
-          <ScoreBar
-            icon={<Zap className="w-5 h-5" />}
-            label="Energia"
-            score={evaluation.dimensions.energy.score}
-            color="orange"
-          />
-        </div>
-
-        {/* Botão para expandir/colapsar detalhes */}
-        <button
-          onClick={() => setShowDetails(!showDetails)}
-          className="w-full flex items-center justify-center gap-2 py-3 text-theme-muted hover:text-theme transition-colors border-t border-theme mt-4"
-        >
-          {showDetails ? (
-            <>
-              <ChevronUp className="w-5 h-5" />
-              Ocultar detalhes
-            </>
-          ) : (
-            <>
-              <ChevronDown className="w-5 h-5" />
-              Ver detalhes da avaliação
-            </>
-          )}
-        </button>
-
-        {/* Detalhes expandidos */}
-        {showDetails && (
-          <div className="mt-4 pt-4 border-t border-theme space-y-4 animate-fadeIn">
-            <DetailCard
-              icon={<Music2 className="w-5 h-5" />}
-              title="Tom"
-              score={evaluation.dimensions.pitch.score}
-              detail={evaluation.dimensions.pitch.detail}
-              color="text-[var(--color-flag-green)]"
-            />
-            <DetailCard
-              icon={<FileText className="w-5 h-5" />}
-              title="Letra"
-              score={evaluation.dimensions.lyrics.score}
-              detail={evaluation.dimensions.lyrics.detail}
-              color="text-blue-400"
-            />
-            <DetailCard
-              icon={<Zap className="w-5 h-5" />}
-              title="Energia"
-              score={evaluation.dimensions.energy.score}
-              detail={evaluation.dimensions.energy.detail}
-              color="text-orange-400"
-            />
+        <p className="text-sm text-theme-muted">{video.song} · {video.artist}</p>
+        <h2 className="text-3xl font-bold text-theme mt-3 break-words">
+          Palmas {playerName ? 'para ' + playerName : 'pra galera'}!
+        </h2>
+        {score !== null && (
+          <div className="score-reveal mt-5">
+            <span className="text-6xl font-bold text-karaoke-accent">{score}</span>
+            <span className="text-xl text-theme-muted"> / 100</span>
+            <p className="text-sm text-theme-muted">{evaluation?.provisional ? 'Nota parcial' : 'Nota da rodada'}</p>
           </div>
         )}
+        {seconds != null && (
+          <p className="text-theme font-medium mt-4">
+            🎤 {seconds >= 60 ? Math.floor(seconds / 60) + ' min ' : ''}{seconds % 60 || seconds < 60 ? (seconds % 60) + ' s' : ''} de voz detectada
+          </p>
+        )}
+        <p className="text-lg text-theme mt-4">{evaluation?.encouragement || 'Quem vai puxar o próximo refrão?'}</p>
+        {evaluation?.feedbackSource === 'claude' && <p className="text-xs text-theme-muted mt-1">Incentivo gerado por IA</p>}
       </div>
 
       {/* Botões de Ação */}
@@ -177,10 +70,10 @@ export function ResultsView({ evaluation, video, onTryAgain, onNewSong, queue, o
         )}
 
         {/* Botões padrão */}
-        <div className="flex justify-center gap-4">
+        <div className="flex flex-wrap justify-center gap-4">
           <button onClick={onTryAgain} className="btn-secondary flex items-center gap-2">
             <RotateCcw className="w-5 h-5" />
-            Tentar Novamente
+            Pedir bis
           </button>
           <button onClick={onNewSong} className="btn-primary flex items-center gap-2">
             <Home className="w-5 h-5" />
@@ -188,75 +81,62 @@ export function ResultsView({ evaluation, video, onTryAgain, onNewSong, queue, o
           </button>
         </div>
       </div>
+      {evaluation && <EvaluationDetails evaluation={evaluation} />}
     </div>
   );
 }
 
-interface ScoreBarProps {
-  icon: React.ReactNode;
-  label: string;
-  score: number;
-  color: 'purple' | 'blue' | 'orange' | 'green';
-}
-
-function ScoreBar({ icon, label, score, color }: ScoreBarProps) {
-  const colorClasses = {
-    purple: 'text-purple-400',
-    blue: 'text-blue-400',
-    orange: 'text-orange-400',
-    green: 'text-[var(--color-flag-green)]',
-  };
-
-  const getBarColor = (s: number): string => {
-    if (color === 'blue') return 'bg-blue-400';
-    if (s >= 80) return 'bg-green-500';
-    if (s >= 60) return 'bg-yellow-500';
-    if (s >= 40) return 'bg-orange-500';
-    return 'bg-red-500';
-  };
+function EvaluationDetails({ evaluation }: { evaluation: PerformanceEvaluation }) {
+  const { overallScore, confidence, dimensions, provisional } = evaluation;
+  const categories = [
+    { key: 'pitch', label: 'Afinação', icon: Music2 },
+    { key: 'rhythm', label: 'Ritmo', icon: Clock },
+    { key: 'lyrics', label: 'Letra', icon: FileText },
+    { key: 'presence', label: 'Presença vocal', icon: Mic },
+    { key: 'expression', label: 'Expressividade', icon: Activity },
+  ] as const;
+  const availableWeight = Object.values(dimensions).reduce((sum, d) => sum + (d.score === null ? 0 : d.weight), 0);
+  const level = { low: 'baixa', medium: 'média', high: 'alta' }[confidence.level];
 
   return (
-    <div className="text-center">
-      <div className={`flex items-center justify-center gap-2 mb-2 ${colorClasses[color]}`}>
-        {icon}
-        <span className="font-medium text-sm">{label}</span>
-      </div>
-      <div
-        className={`text-2xl font-bold mb-2 ${
-          color === 'green' ? 'text-[var(--color-flag-green)]' : 'text-theme'
-        }`}
-      >
-        {score}
-      </div>
-      <div className="h-2 bg-gray-700 rounded-full overflow-hidden">
-        <div
-          className={`h-full ${color === 'green' ? 'bg-[var(--color-flag-green)]' : getBarColor(score)} transition-all duration-1000`}
-          style={{ width: `${score}%` }}
-        />
-      </div>
-    </div>
-  );
-}
-
-interface DetailCardProps {
-  icon: React.ReactNode;
-  title: string;
-  score: number;
-  detail: string;
-  color: string;
-}
-
-function DetailCard({ icon, title, score, detail, color }: DetailCardProps) {
-  return (
-    <div className="flex items-start gap-4 p-4 rounded-lg bg-theme-secondary">
-      <div className={`${color} mt-1`}>{icon}</div>
-      <div className="flex-1">
-        <div className="flex items-center justify-between mb-2">
-          <h4 className="font-semibold text-theme">{title}</h4>
-          <span className={`font-bold ${color}`}>{score}/100</span>
+    <details className="card">
+      <summary className="cursor-pointer text-sm text-theme-muted">Ver detalhes da avaliação</summary>
+      <div className="mt-5">
+        <p className="text-theme font-medium">Confiança da avaliação {level} · {confidence.index}/100</p>
+        <p className="text-sm text-theme-muted mt-1">O índice indica se havia dados suficientes para avaliar o canto.</p>
+        {provisional && (
+          <div className="my-4 rounded-xl bg-theme-secondary p-4">
+            <p className="text-theme">{overallScore === null ? 'Rodada livre, sem nota ou ranking.' : 'Nota parcial, sem ranking.'}</p>
+            <ul className="list-disc pl-4 mt-2 space-y-1 text-sm text-theme-muted">
+              {confidence.reasons.map(reason => <li key={reason}>{reason}</li>)}
+            </ul>
+          </div>
+        )}
+        <h3 className="text-theme font-semibold my-4">{overallScore === null ? 'O que o microfone captou' : 'Composição da nota'}</h3>
+        <div className="space-y-4">
+          {categories.map(({ key, label, icon: Icon }) => {
+            const { score, weight, detail, estimated } = dimensions[key];
+            return (
+              <div key={key}>
+                <div className="flex items-center gap-2 text-theme text-sm">
+                  <Icon className="w-4 h-4 text-karaoke-accent" />
+                  <span className="font-medium">{label}{estimated ? ' (estimativa)' : ''}</span>
+                  {overallScore !== null && score !== null && (
+                    <span className="text-xs text-theme-muted">{Number((weight * 100 / availableWeight).toFixed(2)).toLocaleString('pt-BR')}%</span>
+                  )}
+                  <span className="ml-auto font-semibold tabular-nums">{score === null ? 'Indisponível' : overallScore === null ? `${score}%` : `${score}/100`}</span>
+                </div>
+                {score !== null && (
+                  <div className="h-2 mt-2 rounded-full bg-gray-500/20 overflow-hidden">
+                    <div className="h-full bg-karaoke-accent" style={{ width: `${score}%` }} />
+                  </div>
+                )}
+                <p className="text-sm text-theme-muted mt-2">{detail}</p>
+              </div>
+            );
+          })}
         </div>
-        <p className="text-sm text-theme-muted leading-relaxed">{detail}</p>
       </div>
-    </div>
+    </details>
   );
 }

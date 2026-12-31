@@ -31,10 +31,7 @@ export function PlayerNameModal({ isOpen, video, onConfirm, onCancel }: PlayerNa
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedName = name.trim();
-    if (trimmedName) {
-      onConfirm(trimmedName);
-    }
+    onConfirm(name.trim());
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -64,7 +61,7 @@ export function PlayerNameModal({ isOpen, video, onConfirm, onCancel }: PlayerNa
           <div className="text-4xl mb-3">🎤</div>
           <h2 className={`text-2xl font-bold mb-2 ${isLight ? 'text-slate-900' : 'text-white'}`}>Quem vai cantar?</h2>
           <p className={`${isLight ? 'text-slate-600' : 'text-blue-50/90'} text-sm`}>
-            Digite seu nome para aparecer no ranking!
+            Vale apelido, nome da dupla ou deixar em branco pra cantar sem ranking.
           </p>
         </div>
 
@@ -114,7 +111,6 @@ export function PlayerNameModal({ isOpen, video, onConfirm, onCancel }: PlayerNa
             </button>
             <button
               type="submit"
-              disabled={!name.trim()}
               className={`flex-1 px-4 py-3 bg-gradient-to-r from-[var(--color-accent)] to-[var(--color-accent-hover)] hover:brightness-110 text-white font-semibold rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg ${
                 isLight ? 'shadow-emerald-300/40' : 'shadow-emerald-900/30'
               }`}

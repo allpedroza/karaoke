@@ -5,6 +5,7 @@ interface UseYouTubePlayerOptions {
 }
 
 interface UseYouTubePlayerReturn {
+  isApiReady: boolean;
   isReady: boolean;
   isPlaying: boolean;
   isEnded: boolean;
@@ -14,6 +15,7 @@ interface UseYouTubePlayerReturn {
   play: () => void;
   pause: () => void;
   seekTo: (seconds: number) => void;
+  getPlaybackTime: () => number | null;
   playerRef: React.RefObject<HTMLDivElement>;
 }
 
@@ -47,14 +49,16 @@ interface YTPlayer {
   seekTo: (seconds: number, allowSeekAhead: boolean) => void;
   getCurrentTime: () => number;
   getDuration: () => number;
-  loadVideoById: (videoId: string) => void;
+  cueVideoById: (videoId: string) => void;
   destroy: () => void;
 }
 
 export function useYouTubePlayer(options: UseYouTubePlayerOptions = {}): UseYouTubePlayerReturn {
   const { onVideoEnded } = options;
 
+  const [isApiReady, setIsApiReady] = useState(false);
   const [isReady, setIsReady] = useState(false);
+  const playingRef = useRef(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isEnded, setIsEnded] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -72,7 +76,7 @@ export function useYouTubePlayer(options: UseYouTubePlayerOptions = {}): UseYouT
 
   useEffect(() => {
     // Load YouTube IFrame API
-    if (!window.YT) {
+    if (!window.YT?.Player && !document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) {
       const tag = document.createElement('script');
       tag.src = 'https://www.youtube.com/iframe_api';
       const firstScriptTag = document.getElementsByTagName('script')[0];
@@ -80,35 +84,44 @@ export function useYouTubePlayer(options: UseYouTubePlayerOptions = {}): UseYouT
     }
 
     window.onYouTubeIframeAPIReady = () => {
-      setIsReady(true);
+      setIsApiReady(true);
     };
 
     // Check if API is already loaded
     if (window.YT && window.YT.Player) {
-      setIsReady(true);
+      setIsApiReady(true);
     }
 
     return () => {
-      if (timeUpdateRef.current) {
+      if (timeUpdateRef.current !== null) {
         cancelAnimationFrame(timeUpdateRef.current);
+        timeUpdateRef.current = null;
       }
       if (playerInstanceRef.current) {
         playerInstanceRef.current.destroy();
+        playerInstanceRef.current = null;
+        playingRef.current = false;
       }
     };
   }, []);
 
   const loadVideo = useCallback((videoId: string) => {
-    if (!isReady || !playerRef.current) return;
+    if (!isApiReady || !playerRef.current) return;
 
     setIsEnded(false);
 
     if (playerInstanceRef.current) {
-      playerInstanceRef.current.loadVideoById(videoId);
+      playerInstanceRef.current.cueVideoById(videoId);
       return;
     }
 
-    playerInstanceRef.current = new window.YT.Player(playerRef.current, {
+    // A API substitui o elemento recebido por um iframe. Mantenha o host
+    // do React intacto para que desmontar/recomeçar não remova o nó errado.
+    const target = document.createElement('div');
+    target.style.width = '100%';
+    target.style.height = '100%';
+    playerRef.current.replaceChildren(target);
+    playerInstanceRef.current = new window.YT.Player(target, {
       videoId,
       playerVars: {
         autoplay: 0,
@@ -122,9 +135,15 @@ export function useYouTubePlayer(options: UseYouTubePlayerOptions = {}): UseYouT
       },
       events: {
         onReady: (event) => {
+          setIsReady(true);
           setDuration(event.target.getDuration());
         },
         onStateChange: (event) => {
+          playingRef.current = event.data === window.YT.PlayerState.PLAYING;
+          if (timeUpdateRef.current !== null) {
+            cancelAnimationFrame(timeUpdateRef.current);
+            timeUpdateRef.current = null;
+          }
           if (event.data === window.YT.PlayerState.PLAYING) {
             setIsPlaying(true);
             setIsEnded(false);
@@ -156,21 +175,31 @@ export function useYouTubePlayer(options: UseYouTubePlayerOptions = {}): UseYouT
         },
       },
     });
-  }, [isReady]);
+  }, [isApiReady]);
 
   const play = useCallback(() => {
     playerInstanceRef.current?.playVideo();
   }, []);
 
   const pause = useCallback(() => {
+    playingRef.current = false;
     playerInstanceRef.current?.pauseVideo();
   }, []);
 
   const seekTo = useCallback((seconds: number) => {
+    setIsEnded(false);
+    setCurrentTime(seconds);
     playerInstanceRef.current?.seekTo(seconds, true);
   }, []);
 
+  const getPlaybackTime = useCallback(() => {
+    if (!playingRef.current || !playerInstanceRef.current) return null;
+    const time = playerInstanceRef.current.getCurrentTime();
+    return Number.isFinite(time) && time >= 0 ? time : null;
+  }, []);
+
   return {
+    isApiReady,
     isReady,
     isPlaying,
     isEnded,
@@ -180,6 +209,7 @@ export function useYouTubePlayer(options: UseYouTubePlayerOptions = {}): UseYouT
     play,
     pause,
     seekTo,
+    getPlaybackTime,
     playerRef,
   };
 }

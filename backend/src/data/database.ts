@@ -6,7 +6,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Criar banco de dados na pasta data
-const dbPath = path.join(__dirname, '../../karaoke.db');
+const dbPath = process.env.KARAOKE_DB_PATH || path.join(__dirname, '../../karaoke.db');
 const db = new Database(dbPath);
 
 // Criar tabelas
@@ -281,7 +281,7 @@ export function getMelodyMap(songCode: string): MelodyMap | null {
 // Verificar se melody map existe
 export function hasMelodyMap(songCode: string): boolean {
   const stmt = db.prepare(`
-    SELECT 1 FROM melody_maps WHERE song_code = ? AND status = 'completed'
+    SELECT 1 FROM melody_maps WHERE song_code = ? AND status IN ('completed', 'ready') AND total_notes > 0
   `);
 
   return stmt.get(songCode) !== undefined;
@@ -292,7 +292,7 @@ export function listMelodyMaps(): { song_code: string; song_title: string | null
   const stmt = db.prepare(`
     SELECT song_code, song_title, total_notes, processed_at
     FROM melody_maps
-    WHERE status = 'completed'
+    WHERE status IN ('completed', 'ready') AND total_notes > 0
     ORDER BY processed_at DESC
   `);
 

@@ -2,13 +2,15 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { Mic, Play, Pause, Square, RotateCcw, Loader2, Send, Minimize2, Move, ListPlus, GripVertical } from 'lucide-react';
 import { KaraokeVideo, PerformanceData, QueueItem } from '../types';
 import { useYouTubePlayer } from '../hooks/useYouTubePlayer';
+import { useMelodyMap } from '../hooks/useMelodyMap';
 import { useAudioRecorder } from '../hooks/useAudioRecorder';
 import { SongQueueDrawer } from './SongQueueDrawer';
 import { SingStarBar } from './SingStarBar';
 
 interface KaraokePlayerProps {
   video: KaraokeVideo;
-  onFinish: (data: PerformanceData) => void;
+  onFinish: (data: PerformanceData) => Promise<boolean>;
+  onFinishWithoutScore: () => void;
   onBack: () => void;
   isEvaluating: boolean;
   queue: QueueItem[];
@@ -20,6 +22,7 @@ interface KaraokePlayerProps {
 export function KaraokePlayer({
   video,
   onFinish,
+  onFinishWithoutScore,
   onBack,
   isEvaluating,
   queue,
@@ -27,8 +30,13 @@ export function KaraokePlayer({
   onRemoveFromQueue,
   maxQueueSize,
 }: KaraokePlayerProps) {
+  const [singAlong, setSingAlong] = useState(false);
   const [hasStarted, setHasStarted] = useState(false);
   const [autoSubmitted, setAutoSubmitted] = useState(false);
+  const submittedRef = useRef(false);
+  const completedRef = useRef(false);
+  const activeRef = useRef(false);
+  const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showQueueDrawer, setShowQueueDrawer] = useState(false);
 
@@ -36,13 +44,19 @@ export function KaraokePlayer({
   const [pitchBarPosition, setPitchBarPosition] = useState({ x: 20, y: 20 });
   const [pitchBarHeight, setPitchBarHeight] = useState(240); // Dobro do tamanho original
   const [isDragging, setIsDragging] = useState(false);
-  const [melodyOffset, setMelodyOffset] = useState(0); // Offset em segundos para sincronizar melodia
+  const { melodyMap, isAvailable, isLoading, preparing, importing, retry, attach, error: mapError } = useMelodyMap(video.code);
+  const guideInput = useRef<HTMLInputElement>(null);
+  const [customOffset, setMelodyOffset] = useState<number>();
+  const melodyOffset = customOffset ?? melodyMap?.sync_offset;
   const dragOffset = useRef({ x: 0, y: 0 });
   const containerRef = useRef<HTMLDivElement>(null);
 
   const {
     isRecording,
-    isPaused,
+    isPaused: recordingPaused,
+    isStarting,
+    isFinalizing,
+    performanceData,
     transcription,
     duration,
     pitchStats,
@@ -54,24 +68,8 @@ export function KaraokePlayer({
     resumeRecording,
     resetRecording,
     error: recordingError,
+    warning: recordingWarning,
   } = useAudioRecorder({ language: video.language });
-
-  // Refs para evitar stale closures nos callbacks
-  const transcriptionRef = useRef(transcription);
-  const pitchStatsRef = useRef(pitchStats);
-  const durationRef = useRef(duration);
-
-  useEffect(() => {
-    transcriptionRef.current = transcription;
-  }, [transcription]);
-
-  useEffect(() => {
-    pitchStatsRef.current = pitchStats;
-  }, [pitchStats]);
-
-  useEffect(() => {
-    durationRef.current = duration;
-  }, [duration]);
 
   // Fullscreen handlers
   const exitFullscreen = useCallback(() => {
@@ -81,52 +79,59 @@ export function KaraokePlayer({
     setIsFullscreen(false);
   }, []);
 
-  // Callback quando o vídeo termina
-  const handleVideoEnded = useCallback(() => {
-    if (hasStarted && isRecording && !autoSubmitted) {
-      stopRecording();
-      setAutoSubmitted(true);
-      exitFullscreen();
-      setTimeout(() => {
-        onFinish({
-          transcription: transcriptionRef.current || '',
-          pitchStats: pitchStatsRef.current,
-          recordingDuration: durationRef.current,
-        });
-      }, 800);
+  const submit = useCallback(async (data: PerformanceData | null, completed: boolean) => {
+    if (submittedRef.current || !activeRef.current || !data) return;
+    if (!data.pitchStats || data.pitchStats.validSamples < 10) {
+      setSubmissionError('Não detectamos voz suficiente para avaliar. Verifique o microfone e tente novamente.');
+      return;
     }
-  }, [hasStarted, isRecording, autoSubmitted, stopRecording, onFinish, exitFullscreen]);
+    submittedRef.current = true;
+    setAutoSubmitted(true);
+    setSubmissionError(null);
+    exitFullscreen();
+    try {
+      const success = await onFinish({ ...data, melodyOffset, completed });
+      if (!success && activeRef.current) {
+        submittedRef.current = false;
+        setAutoSubmitted(false);
+      }
+    } catch {
+      if (activeRef.current) {
+        submittedRef.current = false;
+        setAutoSubmitted(false);
+        setSubmissionError('Não foi possível enviar a avaliação. Tente novamente.');
+      }
+    }
+  }, [onFinish, melodyOffset, exitFullscreen]);
 
-  const {
-    isReady,
-    isEnded,
-    currentTime: videoTime,
-    loadVideo,
-    play,
-    pause,
-    playerRef,
-  } = useYouTubePlayer({ onVideoEnded: handleVideoEnded });
+  const finishWithoutScore = useCallback(() => {
+    activeRef.current = false;
+    exitFullscreen();
+    onFinishWithoutScore();
+  }, [exitFullscreen, onFinishWithoutScore]);
+
+  // Único caminho automático: aguarda os dados finais do mesmo ciclo de captura.
+  const handleVideoEnded = useCallback(async () => {
+    if (!activeRef.current || completedRef.current || submittedRef.current) return;
+    completedRef.current = true;
+    if (singAlong) return finishWithoutScore();
+    exitFullscreen();
+    const data = await stopRecording();
+    if (!activeRef.current) return;
+    if (!data?.pitchStats || data.pitchStats.validSamples < 10) return finishWithoutScore();
+    await submit(data, true);
+  }, [stopRecording, submit, exitFullscreen, singAlong, finishWithoutScore]);
+
+  const { isApiReady, isReady, isPlaying, currentTime: videoTime, loadVideo, play, pause, seekTo, getPlaybackTime, playerRef } =
+    useYouTubePlayer({ onVideoEnded: handleVideoEnded });
+  const isPaused = singAlong ? !isPlaying : recordingPaused;
+  const elapsed = singAlong ? Math.floor(videoTime) : duration;
 
   useEffect(() => {
-    if (isReady) {
-      loadVideo(video.id);
-    }
-  }, [isReady, video.id, loadVideo]);
+    if (isApiReady) loadVideo(video.id);
+  }, [isApiReady, video.id, loadVideo]);
 
-  // Auto-submit quando vídeo terminar
-  useEffect(() => {
-    if (isEnded && hasStarted && !isRecording && !autoSubmitted && !isEvaluating) {
-      setAutoSubmitted(true);
-      exitFullscreen();
-      setTimeout(() => {
-        onFinish({
-          transcription: transcription || '',
-          pitchStats,
-          recordingDuration: duration,
-        });
-      }, 500);
-    }
-  }, [isEnded, hasStarted, isRecording, transcription, pitchStats, duration, autoSubmitted, isEvaluating, onFinish, exitFullscreen]);
+  useEffect(() => () => { activeRef.current = false; }, []);
 
   const enterFullscreen = async () => {
     if (containerRef.current) {
@@ -189,49 +194,64 @@ export function KaraokePlayer({
     };
   }, [isDragging, handleDrag, handleDragEnd]);
 
-  const handleStart = async () => {
-    await startRecording();
-    await enterFullscreen();
-    play();
+  const handleStart = async (withoutMic: boolean) => {
+    setSubmissionError(null);
+    if (withoutMic) resetRecording();
+    else if (!await startRecording(getPlaybackTime)) return;
+    setSingAlong(withoutMic);
+    activeRef.current = true;
+    completedRef.current = false;
+    submittedRef.current = false;
     setHasStarted(true);
     setAutoSubmitted(false);
+    play();
+    void enterFullscreen();
   };
 
   const handlePause = () => {
-    if (isPaused) {
-      resumeRecording();
-      play();
-    } else {
-      pauseRecording();
-      pause();
+    if (isFinalizing) return;
+    if (singAlong) {
+      if (isPaused) play();
+      else pause();
+      return;
     }
+    if (isPaused) { resumeRecording(); play(); }
+    else { pause(); pauseRecording(); }
   };
 
-  const handleStop = () => {
-    stopRecording();
+  const handleStop = async () => {
     pause();
+    if (singAlong) return finishWithoutScore();
     exitFullscreen();
+    await stopRecording();
+  };
+
+  const handleBack = () => {
+    activeRef.current = false;
+    pause();
+    resetRecording();
+    exitFullscreen();
+    onBack();
   };
 
   const handleReset = () => {
+    activeRef.current = false;
+    completedRef.current = false;
+    submittedRef.current = false;
+    pause();
+    seekTo(0);
     resetRecording();
+    setSingAlong(false);
     setHasStarted(false);
     setAutoSubmitted(false);
+    setSubmissionError(null);
   };
 
   const handleManualSubmit = () => {
-    if (!isEvaluating && !autoSubmitted) {
-      setAutoSubmitted(true);
-      exitFullscreen();
-      onFinish({
-        transcription: transcription || '',
-        pitchStats,
-        recordingDuration: duration,
-      });
-    }
+    if (!isEvaluating && !isFinalizing) void submit(performanceData, completedRef.current);
   };
 
-  const hasDataToSubmit = transcription.trim() || (pitchStats && pitchStats.validSamples > 0);
+  const hasDataToSubmit = (performanceData?.pitchStats?.validSamples ?? 0) >= 10;
 
   const formatTime = (seconds: number): string => {
     const mins = Math.floor(seconds / 60);
@@ -247,7 +267,7 @@ export function KaraokePlayer({
     <div className={wrapperClass}>
       {/* Header com info do vídeo */}
       {!isFullscreen && (
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <span className="text-karaoke-accent font-mono text-sm">#{video.code}</span>
             <h2 className="text-2xl font-bold text-theme">{video.song}</h2>
@@ -262,7 +282,7 @@ export function KaraokePlayer({
               <ListPlus className="w-4 h-4" />
               Fila ({queue.length}/{maxQueueSize})
             </button>
-            <button onClick={onBack} className="btn-secondary text-sm" disabled={isEvaluating}>
+            <button onClick={handleBack} className="btn-secondary text-sm" disabled={isEvaluating}>
               Voltar
             </button>
           </div>
@@ -289,7 +309,7 @@ export function KaraokePlayer({
             <div className="absolute inset-0 bg-black/60 flex items-center justify-center cursor-not-allowed">
               <div className="text-center text-white">
                 <Mic className="w-16 h-16 mx-auto mb-4 opacity-50" />
-                <p className="text-lg">Clique em "Começar a Cantar" para iniciar</p>
+                <p className="text-lg">Tudo pronto pra cantar?</p>
               </div>
             </div>
           )}
@@ -302,7 +322,7 @@ export function KaraokePlayer({
             style={{
               left: pitchBarPosition.x,
               top: pitchBarPosition.y,
-              minWidth: '700px',
+              width: 'min(700px, calc(100vw - 40px))',
               maxWidth: '1000px',
               cursor: isDragging ? 'grabbing' : 'grab',
             }}
@@ -326,6 +346,8 @@ export function KaraokePlayer({
             {/* Barra SingStar com resize */}
             <SingStarBar
               songCode={video.code}
+              melodyMap={isAvailable ? melodyMap : null}
+              loading={isLoading}
               currentTime={videoTime}
               userNote={currentNote}
               userFrequency={currentFrequency}
@@ -341,11 +363,13 @@ export function KaraokePlayer({
         {/* Controles em Fullscreen */}
         {isFullscreen && (
           <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/90 to-transparent p-6">
-            <div className="flex items-center justify-between max-w-4xl mx-auto">
+            {recordingError && <p className="text-red-300 bg-black/70 text-center p-2 rounded mb-2">{recordingError}</p>}
+            {recordingWarning && <p className="text-yellow-300 bg-black/70 text-center text-xs p-1 rounded mb-2">{recordingWarning}</p>}
+            <div className="flex flex-wrap items-center justify-between max-w-4xl mx-auto">
               {/* Timer e status */}
               <div className="flex items-center gap-4">
-                <div className={`w-4 h-4 rounded-full ${isPaused ? 'bg-yellow-500' : 'bg-red-500 animate-pulse'}`} />
-                <span className="text-white font-mono text-2xl">{formatTime(duration)}</span>
+                {!singAlong && <div className={`w-4 h-4 rounded-full ${isPaused ? 'bg-yellow-500' : 'bg-red-500 animate-pulse'}`} />}
+                <span className="text-white font-mono text-2xl">{formatTime(elapsed)}</span>
               </div>
 
               {/* Controles */}
@@ -364,12 +388,16 @@ export function KaraokePlayer({
                 </button>
                 <button
                   onClick={handlePause}
+                  disabled={isFinalizing}
+                  aria-label={isPaused ? "Continuar" : "Pausar"}
                   className="p-3 rounded-full bg-white/20 hover:bg-white/30 text-white transition-colors"
                 >
                   {isPaused ? <Play className="w-6 h-6" /> : <Pause className="w-6 h-6" />}
                 </button>
                 <button
                   onClick={handleStop}
+                  disabled={isFinalizing}
+                  aria-label="Finalizar"
                   className="p-3 rounded-full bg-red-600 hover:bg-red-700 text-white transition-colors"
                 >
                   <Square className="w-6 h-6" />
@@ -383,7 +411,7 @@ export function KaraokePlayer({
               </div>
 
               {/* Info da música */}
-              <div className="text-right text-white">
+              <div className="hidden md:block text-right text-white">
                 <p className="font-semibold">{video.song}</p>
                 <p className="text-sm text-white/70">{video.artist}</p>
               </div>
@@ -411,6 +439,8 @@ export function KaraokePlayer({
         <div className="card py-4 bg-black/70 backdrop-blur-md">
           <SingStarBar
             songCode={video.code}
+            melodyMap={isAvailable ? melodyMap : null}
+            loading={isLoading}
             currentTime={videoTime}
             userNote={currentNote}
             userFrequency={currentFrequency}
@@ -426,8 +456,9 @@ export function KaraokePlayer({
       {/* Controles de Gravação (fora do fullscreen) */}
       {!isFullscreen && (
         <div className="card">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-4">
+              {singAlong && <span className="text-theme-muted">Sem microfone · {formatTime(elapsed)}</span>}
               {isRecording && (
                 <div className="flex items-center gap-3">
                   <div className={`w-4 h-4 rounded-full ${isPaused ? 'bg-yellow-500' : 'bg-red-500 animate-pulse'}`} />
@@ -446,7 +477,7 @@ export function KaraokePlayer({
                 </div>
               )}
 
-              {!isRecording && hasStarted && !isEvaluating && (
+              {!singAlong && !isRecording && hasStarted && !isEvaluating && (
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center gap-2 text-green-400">
                     <span>Gravação finalizada ({formatTime(duration)})</span>
@@ -454,7 +485,7 @@ export function KaraokePlayer({
                   <div className="text-xs text-theme-muted">
                     {transcription.trim() ? `${transcription.split(' ').length} palavras` : ''}
                     {pitchStats && pitchStats.validSamples > 0 && `${transcription.trim() ? ' • ' : ''}${pitchStats.notesDetected.length} notas`}
-                    {!transcription.trim() && (!pitchStats || pitchStats.validSamples === 0) && 'Pronto para avaliar'}
+                    {!transcription.trim() && (!pitchStats || pitchStats.validSamples === 0) && 'Sem voz detectada — verifique o microfone'}
                   </div>
                 </div>
               )}
@@ -467,19 +498,30 @@ export function KaraokePlayer({
               )}
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               {!hasStarted ? (
-                <button
-                  onClick={handleStart}
-                  disabled={!isReady || isEvaluating}
-                  className="btn-primary flex items-center gap-2 text-lg px-8 py-4"
-                >
-                  <Mic className="w-6 h-6" />
-                  Começar a Cantar
-                </button>
+                <>
+                  <button
+                    onClick={() => handleStart(false)}
+                    disabled={!isReady || isEvaluating || isStarting}
+                    className="btn-primary flex items-center gap-2 text-lg px-8 py-4"
+                  >
+                    <Mic className="w-6 h-6" />
+                    {isStarting ? "Aguardando microfone..." : "Começar a Cantar"}
+                  </button>
+                  <button
+                    onClick={() => handleStart(true)}
+                    disabled={!isReady || isEvaluating || isStarting}
+                    className="btn-secondary flex items-center gap-2"
+                  >
+                    <Play className="w-5 h-5" />Cantar sem microfone
+                  </button>
+                </>
               ) : (
                 <>
-                  {isRecording ? (
+                  {isFinalizing ? (
+                    <span className="text-theme-muted flex items-center gap-2"><Loader2 className="w-5 h-5 animate-spin" /> Finalizando áudio...</span>
+                  ) : isRecording || singAlong ? (
                     <>
                       <button onClick={handlePause} className="btn-secondary flex items-center gap-2">
                         {isPaused ? <><Play className="w-5 h-5" />Continuar</> : <><Pause className="w-5 h-5" />Pausar</>}
@@ -501,6 +543,7 @@ export function KaraokePlayer({
                         <Send className="w-5 h-5" />
                         {autoSubmitted ? 'Enviado!' : 'Avaliar Agora'}
                       </button>
+                      <button onClick={finishWithoutScore} className="btn-secondary">Seguir sem nota</button>
                     </>
                   )}
                 </>
@@ -508,36 +551,41 @@ export function KaraokePlayer({
             </div>
           </div>
 
-          {recordingError && (
-            <div className="bg-red-900/30 border border-red-700 rounded-lg p-4 mt-4">
-              <p className="text-red-400">{recordingError}</p>
+          {!hasStarted && (
+            <div className="mt-3 text-sm text-theme-muted" role="status">
+              {isAvailable ? 'Guia pronta! Com o microfone, você pode acompanhar a melodia.' : isLoading ? (
+                importing ? 'Analisando a guia vocal neste dispositivo…' : preparing
+                  ? 'Preparando a guia. Já pode cantar!'
+                  : 'Verificando a referência da música…'
+              ) : (
+                <>
+                  <p>Rodada livre! Sem guia, vale soltar a voz sem nota.</p>
+                  <details open={!!mapError} className="mt-2">
+                    <summary className="cursor-pointer">Configurar guia vocal</summary>
+                    {mapError && <p className="mt-2">{mapError}</p>}
+                    <div className="mt-3 flex flex-wrap items-center gap-3">
+                      <input hidden ref={guideInput} type="file" accept="audio/*" aria-label="Arquivo da guia vocal"
+                        onChange={event => {
+                          const file = event.target.files?.[0];
+                          event.target.value = '';
+                          if (file) attach(file);
+                        }} />
+                      <button className="btn-secondary text-sm" onClick={() => guideInput.current?.click()}>Adicionar guia vocal</button>
+                      <button className="text-theme underline" onClick={retry}>Verificar novamente</button>
+                    </div>
+                    <p className="mt-2 text-xs">Use uma gravação autorizada de voz isolada, na versão do vídeo, com introdução e pausas. Só o mapa será salvo para os próximos cantores.</p>
+                  </details>
+                </>
+              )}
             </div>
           )}
-        </div>
-      )}
-
-      {/* Dicas */}
-      {!hasStarted && !isFullscreen && (
-        <div className="card bg-theme-secondary">
-          <h3 className="font-semibold text-theme mb-3">Dicas para uma boa avaliação:</h3>
-          <ul className="text-sm text-theme-muted space-y-2">
-            <li className="flex items-center gap-2">
-              <span className="text-karaoke-accent">•</span>
-              O vídeo abrirá em tela cheia ao iniciar
-            </li>
-            <li className="flex items-center gap-2">
-              <span className="text-karaoke-accent">•</span>
-              Arraste a barra de afinação para não cobrir a letra
-            </li>
-            <li className="flex items-center gap-2">
-              <span className="text-karaoke-accent">•</span>
-              Cante junto com a letra do vídeo
-            </li>
-            <li className="flex items-center gap-2">
-              <span className="text-karaoke-accent">•</span>
-              A avaliação será enviada automaticamente ao fim
-            </li>
-          </ul>
+          {(recordingError || submissionError) && (
+            <div className="bg-red-900/30 border border-red-700 rounded-lg p-4 mt-4">
+              <p className="text-red-400">{recordingError || submissionError}</p>
+            </div>
+          )}
+          {recordingWarning && <p className="text-yellow-400 text-sm mt-3">{recordingWarning}</p>}
+          {isRecording && !isPaused && <p className="text-theme-muted text-sm mt-3">{currentNote ? `Microfone: nota ${currentNote} detectada` : 'Microfone ativo — aguardando sinal vocal'}</p>}
         </div>
       )}
 

@@ -5,6 +5,7 @@
  */
 
 import { Router, Request, Response } from 'express';
+import { warmGuide } from '../services/guideService.js';
 import { getSongByCode } from '../data/songCatalog.js';
 
 const router = Router();
@@ -80,6 +81,7 @@ router.post('/', (req: Request, res: Response) => {
   };
 
   songQueue.push(newItem);
+  warmGuide(song);
 
   console.log(`🎵 Adicionado à fila: [${songCode}] ${song.song} - ${singerName}`);
 
