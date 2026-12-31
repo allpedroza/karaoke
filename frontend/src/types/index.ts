@@ -10,6 +10,12 @@ export interface KaraokeVideo {
   duration: string;
 }
 
+export interface PitchFrame {
+  time: number; // posição do vídeo, em segundos
+  frequency: number; // 0 = sem pitch confiável
+  rms: number;
+}
+
 export interface PitchStats {
   averageFrequency: number;
   pitchStability: number;
@@ -17,16 +23,19 @@ export interface PitchStats {
   pitchAccuracy: number;
   totalSamples: number;
   validSamples: number;
+  frames?: PitchFrame[];
 }
 
 export interface PerformanceData {
   transcription: string;
   pitchStats: PitchStats | null;
   recordingDuration?: number; // Duração da gravação em segundos
+  melodyOffset?: number;
+  completed?: boolean;
 }
 
 export interface DimensionScore {
-  score: number;
+  score: number | null;
   detail: string;
 }
 
@@ -38,6 +47,8 @@ export interface PerformanceEvaluation {
     energy: DimensionScore;  // Animação
   };
   encouragement: string;
+  provisional?: boolean;
+  feedbackSource?: 'local' | 'claude';
 }
 
 export interface RecordingState {

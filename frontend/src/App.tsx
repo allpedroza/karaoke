@@ -104,8 +104,8 @@ function App() {
     }));
   };
 
-  const handleFinishSinging = async (data: PerformanceData) => {
-    if (!state.selectedVideo) return;
+  const handleFinishSinging = async (data: PerformanceData): Promise<boolean> => {
+    if (!state.selectedVideo) return false;
 
     setState(prev => ({ ...prev, isLoading: true, error: null }));
 
@@ -118,7 +118,9 @@ function App() {
         data.transcription,
         state.selectedVideo.code,
         data.pitchStats,
-        data.recordingDuration
+        data.recordingDuration,
+        data.melodyOffset,
+        data.completed
       );
 
       // Parar drum roll e tocar som baseado na nota
@@ -132,7 +134,7 @@ function App() {
       }));
 
       // Salvar sessão no banco de dados (em background, não bloquear UI)
-      if (playerName) {
+      if (playerName && !evaluation.provisional) {
         recordSession(
           playerName,
           state.selectedVideo.code,
@@ -146,6 +148,7 @@ function App() {
       setTimeout(() => {
         playScoreSound(evaluation.overallScore).catch(() => {});
       }, 500);
+      return true;
     } catch (error) {
       console.error('Error evaluating performance:', error);
       stopAllSounds();
@@ -154,6 +157,7 @@ function App() {
         error: error instanceof Error ? error.message : 'Erro ao avaliar performance',
         isLoading: false,
       }));
+      return false;
     }
   };
 
@@ -321,6 +325,7 @@ function App() {
         {/* Karaoke View */}
         {state.currentView === 'karaoke' && state.selectedVideo && (
           <KaraokePlayer
+            key={state.selectedVideo.id}
             video={state.selectedVideo}
             onFinish={handleFinishSinging}
             onBack={handleGoHome}

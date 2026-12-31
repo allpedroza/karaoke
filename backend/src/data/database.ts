@@ -6,7 +6,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Criar banco de dados na pasta data
-const dbPath = path.join(__dirname, '../../karaoke.db');
+const dbPath = process.env.KARAOKE_DB_PATH || path.join(__dirname, '../../karaoke.db');
 const db = new Database(dbPath);
 
 // Criar tabelas

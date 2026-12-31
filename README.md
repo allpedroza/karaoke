@@ -6,8 +6,8 @@ O CantaAI é uma aplicação de karaokê que utiliza IA generativa para avaliar 
 
 - 🎬 **Player de Vídeo**: Integração com vídeos de karaokê do YouTube
 - 🎙️ **Gravação de Áudio**: Captura a voz do usuário enquanto canta
-- 🤖 **Avaliação por IA**: Utiliza Claude (IA generativa) para analisar a performance
-- 📊 **Pontuação Detalhada**: Feedback sobre afinação, ritmo e expressão
+- 🤖 **Avaliação baseada em captura**: Pontuação determinística e feedback opcional pelo Claude
+- 📊 **Pontuação Detalhada**: Afinação, cobertura estimada da transcrição e presença vocal
 - 🏆 **Histórico**: Acompanhe sua evolução ao longo do tempo
 
 ## Arquitetura
@@ -46,7 +46,7 @@ karaoke-ai/
 
 - Node.js 18+
 - npm (o projeto usa workspaces)
-- Chave de API do Anthropic Claude
+- Chave de API do Anthropic Claude (opcional; apenas para personalizar o feedback)
 - Ambiente com suporte a SQLite (o backend usa `better-sqlite3`)
 
 ### Instalação e ambiente
@@ -116,19 +116,31 @@ npm run start
 ## Endpoints principais do backend
 
 - `GET /api/health`: verificação de status do servidor.
-- `POST /api/evaluate`: recebe `songCode`, `transcription` (opcional) e dados de pitch para gerar a avaliação pela IA.
+- `POST /api/evaluate`: recebe `songCode`, `transcription` (opcional), `recordingDuration`, `completed`, `melodyOffset` e `pitchStats.frames` (tempo no vídeo, frequência e RMS). Rejeita captura sem evidência vocal suficiente.
 - `GET /api/videos`: catálogo de músicas e vídeos disponíveis para o frontend.
 
 ## Como Funciona a Avaliação
 
-1. **Gravação**: O usuário canta junto com o vídeo de karaokê
-2. **Transcrição**: O áudio é convertido em texto usando Web Speech API
-3. **Análise por IA**: Claude analisa a performance considerando:
-   - Precisão da letra (comparação com letra original)
-   - Timing e ritmo
-   - Expressão e emoção
-   - Dicas de melhoria
-4. **Feedback**: O usuário recebe pontuação detalhada e sugestões
+1. A gravação só inicia o vídeo após obter permissão, abrir o microfone e preparar o Web Audio. O microfone precisa de **HTTPS ou localhost**; abrir o frontend em um IP da rede local por HTTP normalmente não permite captura.
+2. O Web Audio mede pitch a cada 100 ms durante a reprodução. Pausas e buffering não geram amostras de pitch. O MediaRecorder grava em formato suportado pelo navegador; o arquivo fica local (não é enviado à API).
+3. A Web Speech API, quando disponível, tenta reconhecer palavras no idioma da música. Pode depender do serviço de reconhecimento do navegador. A ausência de transcrição não impede a avaliação acústica; a dimensão de letra fica indisponível.
+4. A pontuação usa pesos Tom 45%, Letra 35%, Energia 20%. Se uma dimensão estiver indisponível, os pesos restantes são normalizados. Tom usa o mapa de referência já disponível no catálogo, sincronizado pelo offset; outra oitava é aceita. Sem mapa sincronizado, Tom fica indisponível e a proximidade a notas temperadas é mostrada apenas como diagnóstico, fora da nota. Letra estima cobertura pela duração (não compara a letra original); Energia mede presença vocal, não emoção.
+5. Claude personaliza o incentivo, sem determinar a nota. Sem chave válida ou em caso de falha, a mesma nota e um feedback local são retornados.
+6. Avaliações sem referência alinhada, sem transcrição, com cobertura insuficiente do mapa ou interrompidas são provisórias e não entram no ranking. O ranking histórico não foi recalculado.
+
+**Limitações:** o detector é monofônico; caixas de som, backing vocals e ruído podem contaminar a entrada. Use fones ou mantenha o microfone distante das caixas. A qualidade da comparação depende da qualidade e sincronização do mapa existente e da versão do vídeo. O indicador de afinação é aproximado. Não há verificação da letra original nem reconhecimento confiável de coro.
+
+### Testes de regressão
+
+```bash
+npm test                  # detector, evidência vocal, sincronização, cálculo e fallback
+npm run build
+npx playwright install chromium
+npm run test:browser      # Chromium com microfone virtual, YouTube/Claude simulados
+# Alternativa: CHROMIUM_PATH=/caminho/do/chromium npm run test:browser
+```
+
+O teste de navegador usa somente um sinal de teste sintético (não baixa ou reproduz músicas); verifica permissão negada, captura, pausa, transcrição final, liberação, retry e envio único automático.
 
 ## Licença
 

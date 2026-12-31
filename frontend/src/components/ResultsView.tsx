@@ -60,7 +60,7 @@ export function ResultsView({ evaluation, video, onTryAgain, onNewSong, queue, o
             {evaluation.overallScore}
           </div>
           <div className="text-2xl text-theme-muted mb-4">
-            {getScoreLabel(evaluation.overallScore)}
+            {evaluation.provisional ? "Estimativa parcial" : getScoreLabel(evaluation.overallScore)}
           </div>
           <div className="flex justify-center gap-1 mb-6">
             {[...Array(5)].map((_, i) => (
@@ -75,6 +75,10 @@ export function ResultsView({ evaluation, video, onTryAgain, onNewSong, queue, o
             ))}
           </div>
 
+          {evaluation.provisional && (
+            <p className="text-sm text-yellow-400 mb-4">Avaliação parcial — referência, transcrição ou duração incompletas. Apenas dimensões disponíveis contribuem para a nota; esta sessão não entra no ranking.</p>
+          )}
+          <p className="text-xs text-theme-muted mb-4">{evaluation.feedbackSource === 'claude' ? 'Nota calculada pelos dados de captura • Incentivo por IA' : 'Nota e feedback calculados localmente'}</p>
           {/* Mensagem de Encorajamento - Logo abaixo do score */}
           <div className="max-w-lg mx-auto px-4 py-4 rounded-xl bg-gradient-to-r from-karaoke-accent/20 to-purple-500/20 border border-karaoke-accent/30">
             <p className="text-lg text-theme font-medium">
@@ -195,7 +199,7 @@ export function ResultsView({ evaluation, video, onTryAgain, onNewSong, queue, o
 interface ScoreBarProps {
   icon: React.ReactNode;
   label: string;
-  score: number;
+  score: number | null;
   color: 'purple' | 'blue' | 'orange' | 'green';
 }
 
@@ -226,12 +230,12 @@ function ScoreBar({ icon, label, score, color }: ScoreBarProps) {
           color === 'green' ? 'text-[var(--color-flag-green)]' : 'text-theme'
         }`}
       >
-        {score}
+        {score ?? "—"}
       </div>
       <div className="h-2 bg-gray-700 rounded-full overflow-hidden">
         <div
-          className={`h-full ${color === 'green' ? 'bg-[var(--color-flag-green)]' : getBarColor(score)} transition-all duration-1000`}
-          style={{ width: `${score}%` }}
+          className={`h-full ${color === 'green' ? 'bg-[var(--color-flag-green)]' : getBarColor(score ?? 0)} transition-all duration-1000`}
+          style={{ width: `${score ?? 0}%` }}
         />
       </div>
     </div>
@@ -241,7 +245,7 @@ function ScoreBar({ icon, label, score, color }: ScoreBarProps) {
 interface DetailCardProps {
   icon: React.ReactNode;
   title: string;
-  score: number;
+  score: number | null;
   detail: string;
   color: string;
 }
@@ -253,7 +257,7 @@ function DetailCard({ icon, title, score, detail, color }: DetailCardProps) {
       <div className="flex-1">
         <div className="flex items-center justify-between mb-2">
           <h4 className="font-semibold text-theme">{title}</h4>
-          <span className={`font-bold ${color}`}>{score}/100</span>
+          <span className={`font-bold ${color}`}>{score === null ? "Não avaliado" : `${score}/100`}</span>
         </div>
         <p className="text-sm text-theme-muted leading-relaxed">{detail}</p>
       </div>

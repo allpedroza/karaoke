@@ -6,7 +6,9 @@ export async function evaluatePerformance(
   transcription: string,
   songCode: string,
   pitchStats: PitchStats | null,
-  recordingDuration?: number
+  recordingDuration?: number,
+  melodyOffset?: number,
+  completed?: boolean
 ): Promise<PerformanceEvaluation> {
   const response = await fetch(`${API_BASE}/evaluate`, {
     method: 'POST',
@@ -18,6 +20,8 @@ export async function evaluatePerformance(
       songCode,
       pitchStats,
       recordingDuration,
+      melodyOffset,
+      completed,
     }),
   });
 

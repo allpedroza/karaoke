@@ -1,0 +1,150 @@
+// Teste de integração em Chromium, sem acessar YouTube, Claude ou músicas reais.
+// A entrada do microfone é um sinal senoidal sintético utilizado para testar o detector.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'vite';
+
+function signalWave() {
+  const rate = 48000, seconds = 12;
+  const bytes = rate * seconds * 2;
+  const file = Buffer.alloc(44 + bytes);
+  file.write('RIFF'); file.writeUInt32LE(36 + bytes, 4); file.write('WAVEfmt ', 8);
+  file.writeUInt32LE(16, 16); file.writeUInt16LE(1, 20); file.writeUInt16LE(1, 22);
+  file.writeUInt32LE(rate, 24); file.writeUInt32LE(rate * 2, 28); file.writeUInt16LE(2, 32);
+  file.writeUInt16LE(16, 34); file.write('data', 36); file.writeUInt32LE(bytes, 40);
+  for (let i = 0; i < rate * seconds; i++) file.writeInt16LE(Math.round(8000 * Math.sin(2 * Math.PI * 440 * i / rate)), 44 + i * 2);
+  return file;
+}
+
+test('captura real simulada, permissão negada, pausa, retry, fim único e liberação', { timeout: 90000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'karaoke-mic-test-'));
+  const wave = join(directory, 'test.wav');
+  await writeFile(wave, signalWave());
+  const server = await createServer({
+    root: 'frontend', configFile: 'frontend/vite.config.ts', css: { postcss: 'frontend' }, server: { host: '127.0.0.1', port: 4387, strictPort: true },
+  });
+  let browser;
+  try {
+    await server.listen();
+    browser = await chromium.launch({
+      headless: true, executablePath: process.env.CHROMIUM_PATH || undefined,
+      args: ['--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${wave}`],
+    });
+    const context = await browser.newContext({ permissions: ['microphone'] });
+    const page = await context.newPage();
+    const requests = [];
+    let rankingsWrites = 0;
+    await page.route('**/*', async route => {
+      const url = new URL(route.request().url());
+      if (url.hostname !== '127.0.0.1' || url.pathname.includes('/sounds/')) return route.abort();
+      if (!url.pathname.startsWith('/api/')) return route.continue();
+      const json = (data, status = 200) => route.fulfill({ status, json: data });
+      if (url.pathname === '/api/videos/catalog') return json([{
+        id: 'fixture', code: 'TEST', title: 'Teste de captura', thumbnail: '/microphone.svg',
+        artist: 'Fixture', song: 'Teste de captura', language: 'pt-BR', genre: 'Teste', duration: '0:12',
+      }]);
+      if (url.pathname.startsWith('/api/melody/')) return json({}, 404);
+      if (url.pathname === '/api/videos/next-code') return json({ code: 'TEST' });
+      if (url.pathname === '/api/rankings/session') { rankingsWrites++; return json({}); }
+      if (url.pathname === '/api/evaluate') {
+        requests.push(route.request().postDataJSON());
+        if (requests.length === 1) return json({ error: 'Falha simulada' }, 503);
+        return json({
+          overallScore: 82, provisional: true, feedbackSource: 'local',
+          dimensions: { pitch: { score: 82, detail: 'Teste' }, lyrics: { score: null, detail: 'Teste' }, energy: { score: 82, detail: 'Teste' } },
+          encouragement: 'Teste concluído',
+        });
+      }
+      return json([]);
+    });
+    await page.addInitScript(() => {
+      // Sem fullscreen para inspecionar os controles no navegador headless.
+      Element.prototype.requestFullscreen = async () => { throw Error('fullscreen desabilitado no teste'); };
+      let denied = true;
+      window.testTracks = [];
+      const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async constraints => {
+        if (denied) { denied = false; throw new DOMException('denied', 'NotAllowedError'); }
+        const stream = await original(constraints);
+        window.testTracks.push(...stream.getTracks());
+        return stream;
+      };
+      window.SpeechRecognition = class {
+        start() {}
+        abort() { setTimeout(() => this.onend?.(), 10); }
+        stop() {
+          setTimeout(() => {
+            this.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'captura de teste' } }] });
+            this.onend?.();
+          }, 150);
+        }
+      };
+      window.playerPlays = 0;
+      window.YT = {
+        PlayerState: { PLAYING: 1, PAUSED: 2, ENDED: 0 },
+        Player: class {
+          constructor(_node, { events }) {
+            this.time = 0; this.from = null; this.events = events;
+            window.endTestVideo = () => {
+              this.pauseVideo();
+              events.onStateChange({ data: 0 });
+              events.onStateChange({ data: 0 }); // evento repetido não pode duplicar avaliação
+            };
+            setTimeout(() => events.onReady({ target: this }), 20);
+          }
+          playVideo() { window.playerPlays++; this.from = performance.now(); this.events.onStateChange({ data: 1 }); }
+          pauseVideo() { this.time = this.getCurrentTime(); this.from = null; this.events.onStateChange({ data: 2 }); }
+          getCurrentTime() { return this.time + (this.from === null ? 0 : (performance.now() - this.from) / 1000); }
+          getDuration() { return 12; }
+          seekTo(t) { this.time = t; this.from = null; }
+          destroy() {}
+        },
+      };
+    });
+    await page.goto('http://127.0.0.1:4387/');
+    await page.getByRole('button', { name: /Teste de captura/ }).click();
+    await page.getByPlaceholder('Seu nome ou apelido').fill('Teste');
+    await page.getByRole('button', { name: /Começar!/ }).click();
+    await page.getByRole('button', { name: 'Começar a Cantar' }).click();
+    await page.getByText(/Permissão do microfone negada/).waitFor();
+    assert.equal(await page.evaluate(() => window.playerPlays), 0);
+    await page.getByRole('button', { name: 'Começar a Cantar' }).click();
+    await page.getByText(/Microfone: nota A4 detectada/).waitFor({ timeout: 12000 });
+    await page.waitForTimeout(1700);
+    await page.getByRole('button', { name: 'Pausar', exact: true }).click();
+    await page.waitForTimeout(2300);
+    await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await page.waitForTimeout(1600);
+    await page.getByRole('button', { name: 'Finalizar', exact: true }).click();
+    await page.getByRole('button', { name: 'Avaliar Agora' }).click();
+    await page.getByText('Falha simulada').waitFor();
+    assert.equal(requests.length, 1);
+    assert.ok(requests[0].pitchStats.validSamples >= 20);
+    assert.ok(requests[0].recordingDuration < 5, 'pausa não conta na duração');
+    assert.equal(requests[0].transcription, 'captura de teste', 'transcrição final tardia não se perde');
+    assert.equal(requests[0].completed, false);
+    assert.ok(await page.evaluate(() => window.testTracks.every(track => track.readyState === 'ended')));
+    await page.getByRole('button', { name: 'Avaliar Agora' }).click();
+    await page.getByText('Como foi o seu show').waitFor();
+    assert.deepEqual(requests[0], requests[1], 'retry preserva os dados finalizados');
+    assert.equal(rankingsWrites, 0);
+    await page.getByRole('button', { name: 'Tentar Novamente' }).click();
+    await page.getByRole('button', { name: 'Começar a Cantar' }).click();
+    await page.getByText(/Microfone: nota A4 detectada/).waitFor();
+    await page.waitForTimeout(1800);
+    await page.evaluate(() => window.endTestVideo());
+    await page.getByText('Como foi o seu show').waitFor();
+    assert.equal(requests.length, 3);
+    assert.equal(requests[2].completed, true);
+    assert.ok(requests[2].pitchStats.validSamples >= 10);
+    assert.ok(await page.evaluate(() => window.testTracks.every(track => track.readyState === 'ended')));
+  } finally {
+    await browser?.close();
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
