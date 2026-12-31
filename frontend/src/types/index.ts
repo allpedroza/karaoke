@@ -1,4 +1,5 @@
 export interface KaraokeVideo {
+  hasMelodyMap?: boolean;
   id: string;
   code: string;
   title: string;

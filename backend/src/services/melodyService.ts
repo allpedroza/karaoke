@@ -7,11 +7,13 @@
 import {
   saveMelodyMap,
   hasMelodyMap,
+  listMelodyMaps,
   markMelodyMapProcessing,
   isMelodyMapProcessing,
   deleteMelodyMap,
   MelodyNote,
 } from '../data/database.js';
+import { preparingGuide } from './guideService.js';
 import { getSongByCode, SONG_CATALOG } from '../data/songCatalog.js';
 
 // URL do serviço de extração de melodia (Python)
@@ -202,9 +204,11 @@ export function getMelodyProcessingStats(): {
 } {
   const total = SONG_CATALOG.length;
   const withOriginal = SONG_CATALOG.filter((s) => s.OriginalSongId).length;
-  const processed = SONG_CATALOG.filter((s) => hasMelodyMap(s.code)).length;
-  const processing = SONG_CATALOG.filter((s) => isMelodyMapProcessing(s.code)).length;
-  const pending = withOriginal - processed - processing;
+  const saved = new Set(listMelodyMaps().map(map => map.song_code));
+  const processed = SONG_CATALOG.filter(s => saved.has(s.code)).length;
+  const processing = SONG_CATALOG.filter(s => !saved.has(s.code) &&
+    (isMelodyMapProcessing(s.code) || preparingGuide(s.code))).length;
+  const pending = total - processed - processing;
 
   return { total, withOriginal, processed, pending, processing };
 }

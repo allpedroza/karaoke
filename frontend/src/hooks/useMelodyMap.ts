@@ -1,10 +1,15 @@
 import { useState, useEffect, useCallback } from 'react';
 import { MelodyMap, MelodyNote } from '../types';
+import { importGuide, requestGuide } from '../services/guide';
 import { getMelodyMap } from '../services/api';
 
 interface UseMelodyMapReturn {
   melodyMap: MelodyMap | null;
   isLoading: boolean;
+  preparing: boolean;
+  importing: boolean;
+  retry: () => void;
+  attach: (file: File) => void;
   error: string | null;
   // Retorna as notas visíveis na janela de tempo atual
   getVisibleNotes: (currentTime: number, windowSize: number) => MelodyNote[];
@@ -19,36 +24,50 @@ export function useMelodyMap(songCode: string): UseMelodyMapReturn {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const [attempt, setAttempt] = useState(0);
+  const [file, setFile] = useState<File | null>(null);
+  const [preparing, setPreparing] = useState(false);
+  const [importing, setImporting] = useState(false);
+
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number | undefined;
+    const deadline = Date.now() + 120000;
+    setMelodyMap(null);
+    setIsLoading(true);
+    setPreparing(false);
+    setImporting(!!file);
+    setError(null);
 
-    async function fetchMelodyMap() {
-      setIsLoading(true);
-      setError(null);
-
+    async function check(start: boolean) {
       try {
-        const data = await getMelodyMap(songCode);
-
-        if (!cancelled) {
-          setMelodyMap(data);
+        if (start && file) await importGuide(songCode, file, signal);
+        const state = await requestGuide(songCode, start, signal);
+        if (signal.aborted) return;
+        if (state === 'processing') {
+          if (Date.now() >= deadline) throw new Error('A guia continua em preparação. Consulte novamente em instantes.');
+          setPreparing(true);
+          timer = window.setTimeout(() => void check(false), 1500);
+          return;
+        }
+        if (state === 'completed') {
+          const map = await getMelodyMap(songCode);
+          if (signal.aborted) return;
+          if (!map?.notes.length) throw new Error('O mapa salvo não contém notas utilizáveis.');
+          setMelodyMap(map);
         }
       } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Erro desconhecido');
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoading(false);
-        }
+        if (signal.aborted) return;
+        setError(err instanceof Error && err.name === 'Error' ? err.message : 'Não foi possível ler a guia. Verifique o arquivo e tente novamente.');
       }
+      setPreparing(false);
+      setImporting(false);
+      setIsLoading(false);
     }
-
-    fetchMelodyMap();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [songCode]);
+    void check(true);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [songCode, attempt, file]);
 
   // Retorna notas visíveis numa janela de tempo
   // windowSize: quantos segundos à frente mostrar
@@ -94,5 +113,9 @@ export function useMelodyMap(songCode: string): UseMelodyMapReturn {
     getVisibleNotes,
     getCurrentNote,
     isAvailable,
+    preparing,
+    importing,
+    retry: () => { setFile(null); setAttempt(n => n + 1); },
+    attach: (next: File) => { setFile(next); setAttempt(n => n + 1); },
   };
 }

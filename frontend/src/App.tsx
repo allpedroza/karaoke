@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { prefetchGuide } from './services/guide';
 import { Header } from './components/Header';
 import { VideoSearch } from './components/VideoSearch';
 import { KaraokePlayer } from './components/KaraokePlayer';
@@ -40,6 +41,7 @@ function App() {
 
   // Quando seleciona um vídeo, mostra o modal de nome primeiro
   const handleVideoSelect = (video: KaraokeVideo) => {
+    prefetchGuide(video.code);
     setPendingVideo(video);
     setShowNameModal(true);
   };
@@ -77,6 +79,7 @@ function App() {
       setState(prev => ({ ...prev, error: 'Esta música já está na fila para este cantor!' }));
       return false;
     }
+    prefetchGuide(video.code);
     setSongQueue(prev => [...prev, { video, singerName }]);
     return true;
   };

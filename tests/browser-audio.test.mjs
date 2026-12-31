@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'vite';
 
-function signalWave() {
+function signalWave(alternating = false) {
   const rate = 48000, seconds = 12;
   const bytes = rate * seconds * 2;
   const file = Buffer.alloc(44 + bytes);
@@ -18,7 +18,10 @@ function signalWave() {
   file.writeUInt32LE(16, 16); file.writeUInt16LE(1, 20); file.writeUInt16LE(1, 22);
   file.writeUInt32LE(rate, 24); file.writeUInt32LE(rate * 2, 28); file.writeUInt16LE(2, 32);
   file.writeUInt16LE(16, 34); file.write('data', 36); file.writeUInt32LE(bytes, 40);
-  for (let i = 0; i < rate * seconds; i++) file.writeInt16LE(Math.round(8000 * Math.sin(2 * Math.PI * 440 * i / rate)), 44 + i * 2);
+  for (let i = 0; i < rate * seconds; i++) {
+    const frequency = alternating && Math.floor(i / rate) % 2 ? 220 : 440;
+    file.writeInt16LE(Math.round(8000 * Math.sin(2 * Math.PI * frequency * i / rate)), 44 + i * 2);
+  }
   return file;
 }
 
@@ -42,6 +45,7 @@ test('captura real simulada, permissão negada, pausa, retry, fim único e liber
     const page = await context.newPage();
     const requests = [];
     const rankingWrites = [];
+    let guide = null, polls = 0;
     const errors = [];
     page.on('pageerror', err => errors.push(err.message));
     await page.route('**/*', async route => {
@@ -53,8 +57,19 @@ test('captura real simulada, permissão negada, pausa, retry, fim único e liber
         id: 'fixture', code: 'TEST', title: 'Teste de captura', thumbnail: '/microphone.svg',
         artist: 'Fixture', song: 'Teste de captura', language: 'pt-BR', genre: 'Teste', duration: '0:12',
       }]);
-      if (url.pathname.startsWith('/api/melody/')) return requests.length < 2 ? json({}, 404)
-        : json({ song_code: 'TEST', status: 'completed', notes: targets, sync_offset: 0.5 });
+      if (url.pathname === '/api/melody/TEST/prepare') {
+        if (!guide) return json({ status: 'missing' });
+        if (route.request().method() === 'POST') return json({ status: 'processing' }, 202);
+        polls++;
+        return json({ status: 'completed' });
+      }
+      if (url.pathname === '/api/melody/TEST/guide') {
+        guide = route.request().postDataJSON();
+        return json({ status: 'completed' }, 201);
+      }
+      if (url.pathname === '/api/melody/TEST') {
+        return json({ song_code: 'TEST', status: 'completed', notes: guide.notes, sync_offset: 0.5 });
+      }
       if (url.pathname === '/api/videos/next-code') return json({ code: 'TEST' });
       if (url.pathname === '/api/rankings/session') { rankingWrites.push(route.request().postDataJSON()); return json({}); }
       if (url.pathname === '/api/evaluate') {
@@ -112,7 +127,9 @@ test('captura real simulada, permissão negada, pausa, retry, fim único e liber
       };
     });
     await page.goto('http://127.0.0.1:4387/');
+    const preparation = page.waitForRequest(r => r.method() === 'POST' && r.url().endsWith('/api/melody/TEST/prepare'));
     await page.getByRole('button', { name: /Teste de captura/ }).click();
+    await preparation;
     await page.getByPlaceholder('Seu nome ou apelido').fill('Teste');
     await page.getByRole('button', { name: /Começar!/ }).click();
     await page.getByText(/Modo treino/).waitFor();
@@ -147,6 +164,16 @@ test('captura real simulada, permissão negada, pausa, retry, fim único e liber
     await page.getByText(/Sem referência sincronizada/).waitFor();
     await page.getByText('Expressividade', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Tentar Novamente' }).click();
+    await page.getByText(/Modo treino/).waitFor();
+    await page.getByLabel('Arquivo da guia vocal').setInputFiles({
+      name: 'teste.wav', mimeType: 'audio/wav', buffer: signalWave(true),
+    });
+    await page.getByText('Mapa melódico disponível para avaliação.').waitFor({ timeout: 10000 });
+    assert.equal(polls, 1);
+    assert.deepEqual(Object.keys(guide).sort(), ['duration', 'notes']);
+    assert.equal(guide.notes.length, 12);
+    assert.ok(Math.abs(guide.notes[0].frequency - 440) < 1);
+    assert.ok(Math.abs(guide.notes[1].frequency - 220) < 1);
     await page.getByRole('button', { name: 'Começar a Cantar' }).click();
     await page.getByText(/Microfone: nota A4 detectada/).waitFor();
     await page.getByText('Siga a melodia').waitFor();

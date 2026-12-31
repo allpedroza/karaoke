@@ -41,7 +41,8 @@ export function KaraokePlayer({
   const [pitchBarPosition, setPitchBarPosition] = useState({ x: 20, y: 20 });
   const [pitchBarHeight, setPitchBarHeight] = useState(240); // Dobro do tamanho original
   const [isDragging, setIsDragging] = useState(false);
-  const { melodyMap, isAvailable, isLoading, error: mapError } = useMelodyMap(video.code);
+  const { melodyMap, isAvailable, isLoading, preparing, importing, retry, attach, error: mapError } = useMelodyMap(video.code);
+  const guideInput = useRef<HTMLInputElement>(null);
   const [customOffset, setMelodyOffset] = useState<number>();
   const melodyOffset = customOffset ?? melodyMap?.sync_offset;
   const dragOffset = useRef({ x: 0, y: 0 });
@@ -517,11 +518,29 @@ export function KaraokePlayer({
             </div>
           </div>
 
-          {!hasStarted && !isLoading && !isAvailable && (
-            <p className="text-sm text-theme-muted mt-3" role="status">
-              {mapError ? 'Não foi possível verificar a melodia. A nota depende da referência disponível no servidor.'
-                : 'Modo treino. Esta música está sem mapa melódico. Você poderá ver o diagnóstico da gravação, sem nota geral ou ranking.'}
-            </p>
+          {!hasStarted && (
+            <div className="mt-3 text-sm text-theme-muted" role="status">
+              {isAvailable ? 'Mapa melódico disponível para avaliação.' : isLoading ? (
+                importing ? 'Analisando a guia vocal neste dispositivo…' : preparing
+                  ? 'Preparando o mapa melódico. Você já pode cantar. A barra será atualizada quando estiver pronto.'
+                  : 'Verificando a referência da música…'
+              ) : (
+                <>
+                  <p>{mapError || 'Modo treino. Sem guia vocal, a sessão terá diagnóstico, sem nota geral ou ranking.'}</p>
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    <input hidden ref={guideInput} type="file" accept="audio/*" aria-label="Arquivo da guia vocal"
+                      onChange={event => {
+                        const file = event.target.files?.[0];
+                        event.target.value = '';
+                        if (file) attach(file);
+                      }} />
+                    <button className="btn-secondary text-sm" onClick={() => guideInput.current?.click()}>Adicionar guia vocal</button>
+                    <button className="text-theme underline" onClick={retry}>Verificar novamente</button>
+                  </div>
+                  <p className="mt-2 text-xs">Use uma gravação autorizada de voz isolada, na versão do vídeo, com introdução e pausas. Só o mapa será salvo para os próximos cantores.</p>
+                </>
+              )}
+            </div>
           )}
           {(recordingError || submissionError) && (
             <div className="bg-red-900/30 border border-red-700 rounded-lg p-4 mt-4">

@@ -572,7 +572,7 @@ export function SingStarBar({
   if (loading) {
     return (
       <div className="w-full bg-gray-900/50 rounded-lg flex items-center justify-center" style={{ height }}>
-        <span className="text-gray-400 text-sm">Carregando melodia...</span>
+        <span className="text-gray-400 text-sm">Preparando o mapa melódico…</span>
       </div>
     );
   }

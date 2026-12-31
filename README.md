@@ -125,8 +125,20 @@ npm run start
 1. A gravação só inicia o vídeo após obter permissão, abrir o microfone e preparar o Web Audio. O microfone precisa de **HTTPS ou localhost**; abrir o frontend em um IP da rede local por HTTP normalmente não permite captura.
 2. O Web Audio mede pitch a cada 100 ms durante a reprodução. Pausas e buffering não geram amostras de pitch. O MediaRecorder grava em formato suportado pelo navegador; o arquivo fica local (não é enviado à API).
 3. A Web Speech API, quando disponível, tenta reconhecer palavras no idioma da música. Pode depender do serviço de reconhecimento do navegador. A ausência de transcrição não impede a avaliação acústica; a dimensão de letra fica indisponível.
-4. A barra e a avaliação usam o tempo do vídeo somado ao ajuste de sincronização. O player avisa quando a música está em modo treino, sem mapa. Em uma instalação com banco vazio, as músicas começam nesse modo. Os mapas locais existentes continuam válidos se contiverem notas com início, fim, frequência e confiança de extração.
+4. A barra e a avaliação usam o tempo do vídeo somado ao ajuste de sincronização. O player avisa quando a música está em modo treino, sem mapa. Os mapas locais existentes continuam válidos se contiverem notas com início, fim, frequência e confiança de extração.
 5. O backend calcula a nota de forma determinística. O Claude pode personalizar o incentivo nas sessões com nota. A falta de chave ou de resposta da IA mantém a nota e o incentivo local.
+
+### Mapas melódicos sob demanda
+
+Ao selecionar uma música ou adicioná-la à fila, o app consulta o SQLite pelo código. Se o mapa já estiver salvo, ele reaproveita as notas e o ajuste de sincronização. Para gerar uma referência nova, use uma guia vocal autorizada, com uma única voz isolada, na mesma versão do vídeo. Preserve a introdução e as pausas. A preparação automática não baixa áudio do YouTube e nunca usa a apresentação avaliada como gabarito.
+
+- **Pasta local** — configure `KARAOKE_GUIDES_DIR` no `backend/.env`, reinicie o backend e mantenha o FFmpeg no PATH. Salve, por exemplo, `0001.wav` na pasta para a música 0001. Também são aceitas as extensões `.flac`, `.mp3`, `.m4a` e `.ogg`. A seleção inicia a extração em segundo plano. Cada instância processa uma guia por vez e agrupa pedidos simultâneos do mesmo código.
+- **Pelo player** — antes de cantar, clique em **Adicionar guia vocal** e selecione um arquivo de até 80 MB compatível com o navegador. O navegador analisa o áudio e envia apenas a duração e as notas. Essa opção dispensa FFmpeg no servidor. Use em rede de confiança, pois qualquer cliente com acesso à API pode cadastrar a primeira guia de uma música.
+- **Reutilização** — se o mapa estiver pronto ao avaliar, a primeira sessão já pode usá-lo. Sem referência utilizável, a sessão continua em modo treino. Após corrigir um arquivo local, use **Verificar novamente**. Um novo arquivo na pasta não sobrescreve um mapa salvo. Ao abrir o catálogo ou refazer a busca, o contador e o selo indicam os mapas disponíveis nos resultados.
+
+A duração máxima é de 15 minutos. A diferença para o catálogo pode ser de até 20 segundos ou 20% da duração prevista, o que for maior. O detector trabalha em janelas de 100 ms e descarta notas de menos de 200 ms. A validação exige pelo menos 5 segundos e 10% da faixa com notas detectáveis, três entradas ou mudanças, variação de altura e confiança média de pelo menos 0,60. São filtros iniciais. Eles não confirmam a identidade da música nem o alinhamento da guia.
+
+A API inicia a preparação com `POST /api/melody/:songCode/prepare`. O `GET` no mesmo caminho consulta o estado (`missing`, `processing`, `completed` ou `error`). A importação pelo navegador usa `POST /api/melody/:songCode/guide`. Consulte os totais em `GET /api/melody/stats`.
 
 ### Dimensões
 
@@ -161,7 +173,7 @@ npm run test:browser      # Chromium com microfone virtual, YouTube/Claude simul
 # Alternativa: CHROMIUM_PATH=/caminho/do/chromium npm run test:browser
 ```
 
-O Chromium usa sinal sintético, YouTube e reconhecimento de voz simulados. O teste verifica permissão negada, pausa, transcrição final, liberação do microfone, reenvio, diagnóstico sem nota e registro único de uma avaliação elegível de teste.
+Com FFmpeg instalado, a suíte também testa extração local, concorrência e persistência no SQLite. O Chromium verifica a preparação ao selecionar e a importação de uma guia no navegador. Usa sinal sintético, YouTube e reconhecimento de voz simulados. O teste verifica permissão negada, pausa, transcrição final, liberação do microfone, reenvio, diagnóstico sem nota e registro único de uma avaliação elegível de teste.
 
 ## Licença
 

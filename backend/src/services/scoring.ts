@@ -96,8 +96,7 @@ function rhythmScore(target: number[], observed: number[]) {
   return score(200 * credit / (target.length + observed.length));
 }
 
-export function compareReference(frames: PitchFrame[], reference: ReferenceNote[], offset: number) {
-  const observed = videoBins(frames, offset);
+function referenceBins(reference: ReferenceNote[]) {
   const expected = new Map<number, ReferenceNote>();
   for (const note of reference) {
     if (!note || !Number.isFinite(note.start) || !Number.isFinite(note.end) ||
@@ -110,6 +109,27 @@ export function compareReference(frames: PitchFrame[], reference: ReferenceNote[
       if (!previous || note.confidence > previous.confidence) expected.set(bin, note);
     }
   }
+  return expected;
+}
+
+export function isUsableGuide(notes: ReferenceNote[], duration: number) {
+  const bins = referenceBins(notes);
+  // Evite cadastrar trechos curtos cercados de silêncio como referência de uma faixa inteira.
+  const voicedSeconds = bins.size / 10;
+  if (voicedSeconds < Math.max(5, duration * 0.1)) return false;
+  const pitches = new Map<number, number>();
+  let confidence = 0;
+  for (const [t, note] of bins) {
+    pitches.set(t, midi(note.frequency));
+    confidence += note.confidence;
+  }
+  return confidence / bins.size >= 0.6 && onsets(pitches).length >= 3
+    && spread([...pitches.values()]) >= 0.35;
+}
+
+export function compareReference(frames: PitchFrame[], reference: ReferenceNote[], offset: number) {
+  const observed = videoBins(frames, offset);
+  const expected = referenceBins(reference);
   if (expected.size < 10) return null;
   const target = new Map<number, number>();
   const actual = new Map<number, number>();

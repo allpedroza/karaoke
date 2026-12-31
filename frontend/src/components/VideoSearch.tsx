@@ -83,6 +83,12 @@ export function VideoSearch({ onVideoSelect }: VideoSearchProps) {
         </button>
       </form>
 
+      {videos.length > 0 && (
+        <p className="text-sm text-theme-muted" role="status">
+          Mapas melódicos disponíveis em {videos.filter(video => video.hasMelodyMap).length} de {videos.length} músicas exibidas
+        </p>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
         {videos.map((video) => (
           <VideoCard
@@ -133,6 +139,11 @@ function VideoCard({ video, onSelect, languageLabel }: VideoCardProps) {
         >
           #{video.code}
         </span>
+        {video.hasMelodyMap && (
+          <span className="absolute bottom-2 left-2 rounded bg-emerald-900/95 px-2 py-1 text-xs text-white">
+            Mapa disponível
+          </span>
+        )}
         {/* Idioma */}
         <span className="absolute top-2 right-2 bg-black/80 px-2 py-1 rounded text-xs text-white flex items-center gap-1">
           <Globe className="w-3 h-3" />
