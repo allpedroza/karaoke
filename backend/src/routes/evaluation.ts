@@ -3,6 +3,8 @@ import { evaluateWithClaude } from '../services/claude.js';
 import { EvaluationRequestSchema, hasVocalEvidence } from '../services/scoring.js';
 import { getSongByCode } from '../data/songCatalog.js';
 import { getMelodyMap } from '../data/database.js';
+import { readLyrics } from '../services/lyrics.js';
+import { issueRankingTicket } from '../services/rankingTickets.js';
 
 export const evaluationRoutes = Router();
 
@@ -31,9 +33,10 @@ evaluationRoutes.post('/evaluate', async (req: Request, res: Response) => {
       language: song.language,
       referenceNotes: map?.status === 'completed' || map?.status === 'ready' ? map.notes : [],
       storedOffset: map?.sync_offset,
+      referenceLyrics: await readLyrics(song.code),
     });
-    console.log(`Avaliação [${song.code}]: ${evaluation.overallScore}/100 (${evaluation.provisional ? 'estimativa' : 'referência'}, ${evaluation.feedbackSource})`);
-    res.json(evaluation);
+    const rankingTicket = issueRankingTicket(song.code, evaluation);
+    res.json({ ...evaluation, rankingTicket });
   } catch (error) {
     console.error('Erro na avaliação:', error);
     res.status(500).json({ error: 'Não foi possível avaliar a performance. Tente novamente.' });

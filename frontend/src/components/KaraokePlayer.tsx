@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { Mic, Play, Pause, Square, RotateCcw, Loader2, Send, Minimize2, Move, ListPlus, GripVertical } from 'lucide-react';
 import { KaraokeVideo, PerformanceData, QueueItem } from '../types';
 import { useYouTubePlayer } from '../hooks/useYouTubePlayer';
+import { useMelodyMap } from '../hooks/useMelodyMap';
 import { useAudioRecorder } from '../hooks/useAudioRecorder';
 import { SongQueueDrawer } from './SongQueueDrawer';
 import { SingStarBar } from './SingStarBar';
@@ -40,7 +41,9 @@ export function KaraokePlayer({
   const [pitchBarPosition, setPitchBarPosition] = useState({ x: 20, y: 20 });
   const [pitchBarHeight, setPitchBarHeight] = useState(240); // Dobro do tamanho original
   const [isDragging, setIsDragging] = useState(false);
-  const [melodyOffset, setMelodyOffset] = useState(0); // Offset em segundos para sincronizar melodia
+  const { melodyMap, isAvailable, isLoading, error: mapError } = useMelodyMap(video.code);
+  const [customOffset, setMelodyOffset] = useState<number>();
+  const melodyOffset = customOffset ?? melodyMap?.sync_offset;
   const dragOffset = useRef({ x: 0, y: 0 });
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -320,6 +323,8 @@ export function KaraokePlayer({
             {/* Barra SingStar com resize */}
             <SingStarBar
               songCode={video.code}
+              melodyMap={isAvailable ? melodyMap : null}
+              loading={isLoading}
               currentTime={videoTime}
               userNote={currentNote}
               userFrequency={currentFrequency}
@@ -411,6 +416,8 @@ export function KaraokePlayer({
         <div className="card py-4 bg-black/70 backdrop-blur-md">
           <SingStarBar
             songCode={video.code}
+            melodyMap={isAvailable ? melodyMap : null}
+            loading={isLoading}
             currentTime={videoTime}
             userNote={currentNote}
             userFrequency={currentFrequency}
@@ -510,6 +517,12 @@ export function KaraokePlayer({
             </div>
           </div>
 
+          {!hasStarted && !isLoading && !isAvailable && (
+            <p className="text-sm text-theme-muted mt-3" role="status">
+              {mapError ? 'Não foi possível verificar a melodia. A nota depende da referência disponível no servidor.'
+                : 'Modo treino. Esta música está sem mapa melódico. Você poderá ver o diagnóstico da gravação, sem nota geral ou ranking.'}
+            </p>
+          )}
           {(recordingError || submissionError) && (
             <div className="bg-red-900/30 border border-red-700 rounded-lg p-4 mt-4">
               <p className="text-red-400">{recordingError || submissionError}</p>

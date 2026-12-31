@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { assessLyrics } from './lyrics.js';
 
 export const PitchFrameSchema = z.object({
   time: z.number().min(0).max(7200),
@@ -27,20 +28,23 @@ export type EvaluateRequest = z.infer<typeof EvaluationRequestSchema>;
 export type PitchStats = EvaluateRequest['pitchStats'];
 
 export interface ReferenceNote { start: number; end: number; frequency: number; confidence: number }
-export interface DimensionScore { score: number | null; detail: string }
+
+export const WEIGHTS = { pitch: 40, rhythm: 25, lyrics: 20, presence: 10, expression: 5 } as const;
+type Dimension = keyof typeof WEIGHTS;
+export interface DimensionScore { score: number | null; detail: string; weight: number; estimated?: boolean }
 export interface PerformanceEvaluation {
-  overallScore: number;
-  dimensions: { pitch: DimensionScore; lyrics: DimensionScore; energy: DimensionScore };
+  overallScore: number | null;
+  dimensions: Record<Dimension, DimensionScore>;
+  confidence: { index: number; level: 'low' | 'medium' | 'high'; reasons: string[] };
   encouragement: string;
   provisional: boolean;
   feedbackSource: 'local' | 'claude';
 }
 
-const clamp = (value: number) => Math.max(0, Math.min(100, value));
-const score = (value: number) => Math.round(clamp(value));
+const score = (value: number) => Math.round(Math.max(0, Math.min(100, value)));
 const voiced = (frame: PitchFrame) => frame.frequency >= 60 && frame.rms >= 0.008;
+const midi = (frequency: number) => 69 + 12 * Math.log2(frequency / 440);
 
-// Um frame por décimo do segundo do vídeo. Duplicatas não aumentam a pontuação.
 function videoBins(frames: PitchFrame[], offset: number) {
   const bins = new Map<number, PitchFrame>();
   for (const frame of frames) {
@@ -54,14 +58,51 @@ export function hasVocalEvidence(frames: PitchFrame[]) {
   return [...videoBins(frames, 0).values()].filter(voiced).length >= 10;
 }
 
-// Referência existente no catálogo, sem inferir ou gerar notas ausentes.
-// Aceita a mesma classe de altura em outra oitava, não uma tonalidade arbitrária.
+// Um início após uma pausa ou uma mudança estável de pelo menos um semitom.
+// Exige duas amostras consecutivas similares, ignorando picos de um quadro.
+function onsets(bins: Map<number, number>) {
+  const events: number[] = [];
+  let previous = -Infinity, anchor = 0;
+  for (const t of [...bins.keys()].sort((a, b) => a - b)) {
+    const current = bins.get(t)!;
+    const next = bins.get(t + 1);
+    if (next === undefined || Math.abs(current - next) > 0.8) continue;
+    const center = (current + next) / 2;
+    if (t - previous > 3 || Math.abs(center - anchor) >= 0.85) {
+      events.push(t);
+      anchor = center;
+    }
+    previous = t;
+  }
+  return events;
+}
+
+// Pareamento um a um por distância. Tolerância de 100 ms, crédito parcial
+// até 300 ms e penalidade por entradas ausentes ou em excesso.
+function rhythmScore(target: number[], observed: number[]) {
+  if (target.length < 3) return null;
+  const available = new Set(observed);
+  let credit = 0;
+  const matched = new Set<number>();
+  for (let distance = 0; distance <= 3; distance++) {
+    for (const t of target) {
+      if (matched.has(t)) continue;
+      const found = available.has(t - distance) ? t - distance : t + distance;
+      if (!available.delete(found)) continue;
+      matched.add(t);
+      credit += [1, 1, 2 / 3, 1 / 3][distance];
+    }
+  }
+  return score(200 * credit / (target.length + observed.length));
+}
+
 export function compareReference(frames: PitchFrame[], reference: ReferenceNote[], offset: number) {
   const observed = videoBins(frames, offset);
   const expected = new Map<number, ReferenceNote>();
   for (const note of reference) {
-    if (!Number.isFinite(note.start) || !Number.isFinite(note.end) ||
-        !Number.isFinite(note.frequency) || note.frequency <= 0 || note.end <= note.start) continue;
+    if (!note || !Number.isFinite(note.start) || !Number.isFinite(note.end) ||
+        !Number.isFinite(note.frequency) || note.frequency <= 0 || note.end <= note.start ||
+        !Number.isFinite(note.confidence) || note.confidence < 0.5 || note.confidence > 1) continue;
     const start = Math.max(0, Math.ceil(note.start * 10));
     const end = Math.min(72000, Math.ceil(note.end * 10));
     for (let bin = start; bin < end; bin++) {
@@ -70,69 +111,120 @@ export function compareReference(frames: PitchFrame[], reference: ReferenceNote[
     }
   }
   if (expected.size < 10) return null;
-  let sampled = 0, voicedCount = 0, accuracy = 0;
+  const target = new Map<number, number>();
+  const actual = new Map<number, number>();
+  let sampled = 0, accuracy = 0, reliability = 0;
+  const matchedVoice: PitchFrame[] = [];
   for (const [bin, note] of expected) {
+    target.set(bin, midi(note.frequency));
+    reliability += note.confidence;
     const frame = observed.get(bin);
     if (!frame) continue;
     sampled++;
     if (!voiced(frame)) continue;
-    voicedCount++;
+    matchedVoice.push(frame);
     const semitones = 12 * Math.log2(frame.frequency / note.frequency);
     const diff = Math.abs(semitones - Math.round(semitones / 12) * 12);
-    // Tolerância de 50 cents; nota vizinha não equivale à referência.
-    accuracy += Math.max(0, 1 - Math.max(0, diff - 0.5) / 1.0);
+    accuracy += Math.max(0, 1 - Math.max(0, diff - 0.5));
   }
   if (sampled < 10) return null;
+  for (const [bin, frame] of observed) {
+    if (voiced(frame)) actual.set(bin, midi(frame.frequency));
+  }
   return {
     pitch: score(100 * accuracy / expected.size),
-    presence: score(100 * voicedCount / expected.size),
+    rhythm: rhythmScore(onsets(target), onsets(actual)),
+    presence: score(100 * matchedVoice.length / expected.size),
     sampledRatio: sampled / expected.size,
+    reliability: reliability / expected.size,
+    matchedVoice,
   };
 }
 
-export function scorePerformance(input: EvaluateRequest, reference: ReferenceNote[] = [], storedOffset = 0): PerformanceEvaluation {
+function spread(values: number[]) {
+  values.sort((a, b) => a - b);
+  return values[Math.floor(values.length * 0.9)] - values[Math.floor(values.length * 0.1)];
+}
+
+// Índice de suficiência da medição. A precisão das notas e o acerto das
+// palavras não participam: é possível cantar desafinado com alta confiança.
+function assessConfidence(aligned: ReturnType<typeof compareReference>, valid: PitchFrame[],
+  completed: boolean, lyricsAvailable: boolean, hasLyricsReference: boolean) {
+  const reasons: string[] = [];
+  const evaluated = aligned?.matchedVoice ?? valid;
+  const seconds = evaluated.length / 10;
+  const constant = evaluated.length > 0 && spread(evaluated.map(f => midi(f.frequency))) < 0.35;
+  const clipped = valid.filter(f => f.rms >= 0.95).length / valid.length > 0.2;
+  const coverage = aligned?.sampledRatio ?? 0;
+  const reliability = aligned?.reliability ?? 0;
+  const presence = aligned?.presence ?? 0;
+  if (!aligned) reasons.push('Sem mapa melódico utilizável ou sem sobreposição com a gravação.');
+  else {
+    if (coverage < 0.6) reasons.push('Menos de 60% da referência foi capturada.');
+    if (reliability < 0.6) reasons.push('O mapa tem baixa confiabilidade de extração.');
+    if (aligned.rhythm === null) reasons.push('O mapa precisa de pelo menos três entradas ou mudanças de nota estáveis.');
+    if (presence < 25) reasons.push('Houve sinal vocal em menos de 25% dos trechos esperados.');
+  }
+  if (seconds < 5) reasons.push('São necessários pelo menos 5 segundos de sinal vocal em trechos avaliáveis.');
+  if (constant) reasons.push('O sinal ficou praticamente em uma única altura. Verifique a entrada do microfone.');
+  if (clipped) reasons.push('O nível de entrada ficou excessivo. Reduza o ganho do microfone.');
+  const raw = score(30 * coverage + 25 * reliability + 20 * Math.min(1, seconds / 10)
+    + 15 * Math.min(1, presence / 50) + (lyricsAvailable ? (hasLyricsReference ? 10 : 5) : 0));
+  if (!reasons.length && raw < 65) reasons.push('A combinação de duração e cobertura ficou abaixo do mínimo para avaliar.');
+  const blocked = reasons.length > 0;
+  if (!completed) reasons.push('A gravação foi encerrada antes do fim do vídeo.');
+  if (!lyricsAvailable) reasons.push('Não foi possível avaliar a letra. Confira o reconhecimento de voz.');
+  if (aligned && coverage >= 0.6 && coverage < 0.8) reasons.push('O ranking exige pelo menos 80% de cobertura do mapa.');
+  const index = Math.min(raw, blocked ? 64 : reasons.length ? 79 : 100);
+  const level = index >= 80 ? 'high' : index >= 65 ? 'medium' : 'low';
+  if (!reasons.length && level === 'medium') reasons.push('O ranking exige confiança de pelo menos 80/100.');
+  return { index, level, reasons } as const;
+}
+
+export function scorePerformance(input: EvaluateRequest, reference: ReferenceNote[] = [],
+  storedOffset = 0, referenceLyrics?: string): PerformanceEvaluation {
   const frames = input.pitchStats.frames;
-  if (!hasVocalEvidence(frames)) throw new Error('Não detectamos voz suficiente para avaliar. Verifique o microfone e tente novamente.');
   const unique = [...videoBins(frames, 0).values()];
   const valid = unique.filter(voiced);
+  if (valid.length < 10) throw new Error('Não detectamos voz suficiente para avaliar. Verifique o microfone e tente novamente.');
   const aligned = compareReference(frames, reference, input.melodyOffset ?? storedOffset);
-  const presence = aligned?.presence ?? score(100 * valid.length / unique.length);
-  // Sem mapa: proxy de proximidade a notas temperadas, não acerto da música.
-  const tempering = 100 - 2 * valid.reduce((sum, frame) => {
-    const midi = 69 + 12 * Math.log2(frame.frequency / 440);
-    return sum + Math.abs(midi - Math.round(midi)) * 100;
-  }, 0) / valid.length;
-  const pitch = aligned?.pitch ?? null;
-  const words = input.transcription.trim().split(/\s+/).filter(word => /\p{L}/u.test(word)).length;
-  const lyrics = words ? score(100 * words / Math.max(1, input.recordingDuration / 60 * 20)) : null;
-  const dimensions: PerformanceEvaluation['dimensions'] = {
+  const lyrics = assessLyrics(input.transcription, Math.max(input.recordingDuration, unique.length / 10), referenceLyrics);
+  const confidence = assessConfidence(aligned, valid, input.completed, lyrics.score !== null, !lyrics.estimated);
+  const vocalFrames = aligned?.matchedVoice ?? valid;
+  const dynamics = vocalFrames.length >= 30 ? spread(vocalFrames.map(f => 20 * Math.log10(f.rms))) : null;
+  const dimensions = {
     pitch: {
-      score: pitch,
-      detail: aligned
-        ? 'Afinação comparada às notas de referência nos respectivos instantes; oitavas alternativas são aceitas.'
-        : `Sem referência sincronizada, o tom da música não é avaliável. Proximidade às notas temperadas: ${score(tempering)}/100 (diagnóstico, fora da nota).`,
+      weight: WEIGHTS.pitch, score: aligned?.pitch ?? null,
+      detail: aligned ? 'Acertos nos instantes da melodia, com tolerância de meio semitom. Outras oitavas são aceitas.'
+        : 'Sem referência sincronizada para comparar a afinação.',
     },
-    lyrics: {
-      score: lyrics,
-      detail: lyrics === null
-        ? 'Sem transcrição confiável. Esta dimensão não contribui para a nota.'
-        : `Foram reconhecidas ${words} palavras. A nota estima cobertura pela duração; não verifica a letra original.`,
+    rhythm: {
+      weight: WEIGHTS.rhythm, score: aligned?.rhythm ?? null,
+      detail: aligned?.rhythm != null ? 'Compara entradas e mudanças de nota com o tempo da música. Há tolerância de 100 ms.'
+        : 'Faltam entradas de referência para verificar o sincronismo.',
     },
-    energy: {
-      score: presence,
-      detail: 'Estimativa de participação pela presença de sinal vocal; não mede emoção nem identifica múltiplos cantores.',
+    lyrics: { weight: WEIGHTS.lyrics, ...lyrics },
+    presence: {
+      weight: WEIGHTS.presence, score: aligned?.presence ?? score(100 * valid.length / unique.length),
+      detail: aligned ? 'Proporção dos trechos de canto com sinal vocal detectado.'
+        : 'Proporção da gravação com sinal tonal detectado, incluindo eventuais sons do ambiente.',
+    },
+    expression: {
+      weight: WEIGHTS.expression, score: dynamics === null ? null : score(100 * dynamics / 12),
+      detail: dynamics === null ? 'São necessários 3 segundos de sinal para medir a dinâmica.'
+        : `Variação de intensidade de ${dynamics.toFixed(1)} dB entre os percentis 10 e 90. É uma estimativa de dinâmica vocal, sem inferir emoções.`,
     },
   };
-  const weights = { pitch: 0.45, lyrics: 0.35, energy: 0.20 } as const;
   let sum = 0, weight = 0;
-  for (const key of Object.keys(weights) as Array<keyof typeof weights>) {
-    const value = dimensions[key].score;
-    if (value !== null) { sum += value * weights[key]; weight += weights[key]; }
+  for (const dimension of Object.values(dimensions)) {
+    if (dimension.score === null) continue;
+    sum += dimension.score * dimension.weight;
+    weight += dimension.weight;
   }
-  const overallScore = score(sum / weight);
-  const provisional = !aligned || aligned.sampledRatio < 0.8 || lyrics === null || !input.completed;
+  const overallScore = confidence.level === 'low' ? null : score(sum / weight);
   return {
-    overallScore, dimensions, provisional, feedbackSource: 'local',
-    encouragement: overallScore >= 80 ? 'Mandou bem! Continue soltando a voz.' : 'Continue cantando e se divertindo. Cada tentativa ajuda a melhorar!',
+    overallScore, dimensions, confidence, provisional: confidence.level !== 'high', feedbackSource: 'local',
+    encouragement: overallScore === null ? 'Confira os dados disponíveis abaixo antes de tentar novamente.'
+      : overallScore >= 80 ? 'Mandou bem! Continue soltando a voz.' : 'Continue cantando e se divertindo. Cada tentativa ajuda a melhorar!',
   };
 }

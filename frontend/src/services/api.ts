@@ -1,3 +1,4 @@
+import { frequencyToNote } from '../utils/pitch';
 import { PerformanceEvaluation, KaraokeVideo, PitchStats, MelodyMap } from '../types';
 
 const API_BASE = '/api';
@@ -106,14 +107,12 @@ export interface SessionRecord {
 export async function recordSession(
   playerName: string,
   songCode: string,
-  songTitle: string,
-  artist: string,
-  score: number
+  rankingTicket: string
 ): Promise<SessionRecord> {
   const response = await fetch(`${API_BASE}/rankings/session`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ playerName, songCode, songTitle, artist, score }),
+    body: JSON.stringify({ playerName, songCode, rankingTicket }),
   });
 
   if (!response.ok) {
@@ -167,7 +166,16 @@ export async function getMelodyMap(songCode: string): Promise<MelodyMap | null> 
     throw new Error('Erro ao buscar melody map');
   }
 
-  return response.json();
+  // O formato armazenado usa início/fim. A barra usa início/duração.
+  type StoredNote = { start: number; end: number; frequency: number; note: string; confidence: number };
+  const map: Omit<MelodyMap, 'notes'> & { notes: StoredNote[] } = await response.json();
+  const notes = map.notes.filter(n => n && Number.isFinite(n.start) && Number.isFinite(n.end)
+    && n.end > n.start && Number.isFinite(n.frequency) && n.frequency > 0
+    && Number.isFinite(n.confidence) && n.confidence >= 0.5 && n.confidence <= 1).map(n => ({
+      time: n.start, duration: n.end - n.start, pitch: n.frequency, note: n.note || frequencyToNote(n.frequency).note,
+      midi: Math.round(69 + 12 * Math.log2(n.frequency / 440)),
+    }));
+  return { ...map, notes };
 }
 
 // Salvar offset de sincronização de um melody map

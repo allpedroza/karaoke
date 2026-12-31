@@ -133,21 +133,15 @@ function App() {
         isLoading: false,
       }));
 
-      // Salvar sessão no banco de dados (em background, não bloquear UI)
-      if (playerName && !evaluation.provisional) {
-        recordSession(
-          playerName,
-          state.selectedVideo.code,
-          state.selectedVideo.title,
-          state.selectedVideo.artist,
-          evaluation.overallScore
-        ).catch(err => console.error('Erro ao salvar sessão:', err));
+      const { overallScore, rankingTicket } = evaluation;
+      if (playerName && overallScore !== null && !evaluation.provisional && rankingTicket) {
+        recordSession(playerName, state.selectedVideo.code, rankingTicket)
+          .catch(() => setState(prev => prev.evaluation === evaluation
+            ? { ...prev, error: 'Não foi possível registrar a nota no ranking.' } : prev));
       }
-
-      // Pequeno delay para a transição visual, depois toca o som da nota
-      setTimeout(() => {
-        playScoreSound(evaluation.overallScore).catch(() => {});
-      }, 500);
+      if (overallScore !== null) {
+        setTimeout(() => { playScoreSound(overallScore).catch(() => {}); }, 500);
+      }
       return true;
     } catch (error) {
       console.error('Error evaluating performance:', error);
@@ -325,7 +319,7 @@ function App() {
         {/* Karaoke View */}
         {state.currentView === 'karaoke' && state.selectedVideo && (
           <KaraokePlayer
-            key={state.selectedVideo.id}
+            key={state.selectedVideo.code}
             video={state.selectedVideo}
             onFinish={handleFinishSinging}
             onBack={handleGoHome}

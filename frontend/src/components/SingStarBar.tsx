@@ -1,9 +1,11 @@
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { MelodyMap, MelodyNote } from '../types';
-import { getMelodyMap, saveMelodySyncOffset } from '../services/api';
+import { saveMelodySyncOffset } from '../services/api';
 
 interface SingStarBarProps {
   songCode: string;
+  melodyMap: MelodyMap | null;
+  loading: boolean;
   currentTime: number; // Tempo atual do vídeo em segundos
   userNote: string | null; // Nota que o usuário está cantando (ex: "C4")
   userFrequency?: number | null; // Frequência atual do usuário
@@ -62,6 +64,8 @@ function getNoteColor(note: string): string {
 
 export function SingStarBar({
   songCode,
+  melodyMap,
+  loading,
   currentTime,
   userNote,
   userFrequency,
@@ -71,8 +75,6 @@ export function SingStarBar({
   syncOffset = 0,
   onSyncOffsetChange,
 }: SingStarBarProps) {
-  const [melodyMap, setMelodyMap] = useState<MelodyMap | null>(null);
-  const [loading, setLoading] = useState(true);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -91,44 +93,6 @@ export function SingStarBar({
 
   // Range MIDI estável para fallback (só expande, nunca contrai durante a sessão)
   const stableMidiRangeRef = useRef<{ min: number; max: number }>({ min: 60, max: 72 }); // Default C4-C5
-
-  // Carregar melodia da música via API do backend
-  useEffect(() => {
-    let mounted = true;
-
-    async function loadMelody() {
-      setLoading(true);
-      try {
-        const data = await getMelodyMap(songCode);
-        if (mounted) {
-          if (data && (data.status === 'ready' || data.status === 'completed') && data.notes.length > 0) {
-            setMelodyMap(data);
-            console.log(`[SingStarBar] Loaded ${data.notes.length} notes for ${songCode}, saved offset: ${data.sync_offset ?? 0}s`);
-            // Se existe offset salvo e o parent permite alteração, aplicar
-            if (onSyncOffsetChange && data.sync_offset && data.sync_offset !== 0) {
-              onSyncOffsetChange(data.sync_offset);
-            }
-          } else {
-            console.warn(`[SingStarBar] No melody data for ${songCode}`, data);
-            setMelodyMap(null);
-          }
-          setLoading(false);
-        }
-      } catch (err) {
-        if (mounted) {
-          console.error('[SingStarBar] Error loading melody:', err);
-          setMelodyMap(null); // Will trigger fallback mode
-          setLoading(false);
-        }
-      }
-    }
-
-    loadMelody();
-
-    return () => {
-      mounted = false;
-    };
-  }, [songCode, onSyncOffsetChange]);
 
   // Calcula range MIDI dinâmico baseado nas notas da melodia
   const { minMidi, maxMidi, midiRange } = useMemo(() => {
@@ -504,7 +468,7 @@ export function SingStarBar({
       const noteHeight = 16;
 
       // Verifica se a nota está no "agora" (sendo cantada) - usa tempo ajustado
-      const isActive = adjustedTime >= note.time && adjustedTime <= note.time + note.duration;
+      const isActive = adjustedTime >= note.time && adjustedTime < note.time + note.duration;
 
       // Cor da nota baseada na nota musical
       const color = getNoteColor(note.note);
@@ -536,14 +500,13 @@ export function SingStarBar({
 
       // Verifica se o usuário está afinado com alguma nota ativa (usa tempo ajustado)
       const activeNote = visibleNotes.find(
-        (note: MelodyNote) => adjustedTime >= note.time && adjustedTime <= note.time + note.duration
+        (note: MelodyNote) => adjustedTime >= note.time && adjustedTime < note.time + note.duration
       );
 
       let isOnPitch = false;
       if (activeNote) {
-        const targetMidi = activeNote.midi || noteToMidi(activeNote.note);
-        const midiDiff = Math.abs(userMidi - targetMidi);
-        isOnPitch = midiDiff < 1.5; // Dentro de 1.5 semitom
+        const difference = userMidi - frequencyToMidi(activeNote.pitch);
+        isOnPitch = Math.abs(difference - 12 * Math.round(difference / 12)) <= 0.5;
       }
 
       // Cor do indicador (verde se afinado, vermelho se não)

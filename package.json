@@ -14,7 +14,7 @@
     "build": "npm run build --workspace=frontend && npm run build --workspace=backend",
     "start": "npm run start --workspace=backend",
     "test": "node --import tsx --test tests/*.test.ts",
-    "test:browser": "node --test tests/browser-audio.test.mjs"
+    "test:browser": "node --import tsx --test tests/browser-audio.test.mjs"
   },
   "devDependencies": {
     "concurrently": "^8.2.2",

@@ -35,19 +35,19 @@ export interface PerformanceData {
 }
 
 export interface DimensionScore {
+  weight: number;
+  estimated?: boolean;
   score: number | null;
   detail: string;
 }
 
 export interface PerformanceEvaluation {
-  overallScore: number;
-  dimensions: {
-    pitch: DimensionScore;   // Tom
-    lyrics: DimensionScore;  // Letra
-    energy: DimensionScore;  // Animação
-  };
+  overallScore: number | null;
+  confidence: { index: number; level: 'low' | 'medium' | 'high'; reasons: string[] };
+  rankingTicket?: string;
+  dimensions: Record<'pitch' | 'rhythm' | 'lyrics' | 'presence' | 'expression', DimensionScore>;
   encouragement: string;
-  provisional?: boolean;
+  provisional: boolean;
   feedbackSource?: 'local' | 'claude';
 }
 

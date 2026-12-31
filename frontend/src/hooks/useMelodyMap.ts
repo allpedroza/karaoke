@@ -85,7 +85,7 @@ export function useMelodyMap(songCode: string): UseMelodyMapReturn {
     [melodyMap]
   );
 
-  const isAvailable = melodyMap !== null && melodyMap.status === 'ready' && melodyMap.notes.length > 0;
+  const isAvailable = melodyMap !== null && (melodyMap.status === 'ready' || melodyMap.status === 'completed') && melodyMap.notes.length > 0;
 
   return {
     melodyMap,

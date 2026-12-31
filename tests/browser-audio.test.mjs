@@ -1,6 +1,8 @@
 // Teste de integração em Chromium, sem acessar YouTube, Claude ou músicas reais.
 // A entrada do microfone é um sinal senoidal sintético utilizado para testar o detector.
 import test from 'node:test';
+import { scorePerformance } from '../backend/src/services/scoring.ts';
+import { capture, targets } from './fixtures.mts';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -24,8 +26,10 @@ test('captura real simulada, permissão negada, pausa, retry, fim único e liber
   const directory = await mkdtemp(join(tmpdir(), 'karaoke-mic-test-'));
   const wave = join(directory, 'test.wav');
   await writeFile(wave, signalWave());
+  const cwd = process.cwd();
+  process.chdir(join(cwd, 'frontend'));
   const server = await createServer({
-    root: 'frontend', configFile: 'frontend/vite.config.ts', css: { postcss: 'frontend' }, server: { host: '127.0.0.1', port: 4387, strictPort: true },
+    configFile: 'vite.config.ts', server: { host: '127.0.0.1', port: 4387, strictPort: true },
   });
   let browser;
   try {
@@ -37,7 +41,9 @@ test('captura real simulada, permissão negada, pausa, retry, fim único e liber
     const context = await browser.newContext({ permissions: ['microphone'] });
     const page = await context.newPage();
     const requests = [];
-    let rankingsWrites = 0;
+    const rankingWrites = [];
+    const errors = [];
+    page.on('pageerror', err => errors.push(err.message));
     await page.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.hostname !== '127.0.0.1' || url.pathname.includes('/sounds/')) return route.abort();
@@ -47,17 +53,17 @@ test('captura real simulada, permissão negada, pausa, retry, fim único e liber
         id: 'fixture', code: 'TEST', title: 'Teste de captura', thumbnail: '/microphone.svg',
         artist: 'Fixture', song: 'Teste de captura', language: 'pt-BR', genre: 'Teste', duration: '0:12',
       }]);
-      if (url.pathname.startsWith('/api/melody/')) return json({}, 404);
+      if (url.pathname.startsWith('/api/melody/')) return requests.length < 2 ? json({}, 404)
+        : json({ song_code: 'TEST', status: 'completed', notes: targets, sync_offset: 0.5 });
       if (url.pathname === '/api/videos/next-code') return json({ code: 'TEST' });
-      if (url.pathname === '/api/rankings/session') { rankingsWrites++; return json({}); }
+      if (url.pathname === '/api/rankings/session') { rankingWrites.push(route.request().postDataJSON()); return json({}); }
       if (url.pathname === '/api/evaluate') {
         requests.push(route.request().postDataJSON());
         if (requests.length === 1) return json({ error: 'Falha simulada' }, 503);
-        return json({
-          overallScore: 82, provisional: true, feedbackSource: 'local',
-          dimensions: { pitch: { score: 82, detail: 'Teste' }, lyrics: { score: null, detail: 'Teste' }, energy: { score: 82, detail: 'Teste' } },
-          encouragement: 'Teste concluído',
-        });
+        // Primeiro ciclo usa a captura virtual (tom contínuo e sem mapa).
+        if (requests.length === 2) return json(scorePerformance(requests[1]));
+        // A resposta elegível usa uma fixture variada, separada do microfone virtual.
+        return json({ ...scorePerformance(capture(), targets), rankingTicket: 'test-ticket' });
       }
       return json([]);
     });
@@ -109,6 +115,7 @@ test('captura real simulada, permissão negada, pausa, retry, fim único e liber
     await page.getByRole('button', { name: /Teste de captura/ }).click();
     await page.getByPlaceholder('Seu nome ou apelido').fill('Teste');
     await page.getByRole('button', { name: /Começar!/ }).click();
+    await page.getByText(/Modo treino/).waitFor();
     await page.getByRole('button', { name: 'Começar a Cantar' }).click();
     await page.getByText(/Permissão do microfone negada/).waitFor();
     assert.equal(await page.evaluate(() => window.playerPlays), 0);
@@ -131,20 +138,36 @@ test('captura real simulada, permissão negada, pausa, retry, fim único e liber
     await page.getByRole('button', { name: 'Avaliar Agora' }).click();
     await page.getByText('Como foi o seu show').waitFor();
     assert.deepEqual(requests[0], requests[1], 'retry preserva os dados finalizados');
-    assert.equal(rankingsWrites, 0);
+    assert.equal(rankingWrites.length, 0);
+    await page.getByText('Sem nota geral').waitFor();
+    await page.getByText(/Confiança da avaliação baixa/).waitFor();
+    await page.getByText('Diagnóstico da gravação').waitFor();
+    assert.equal(await page.locator('.score-reveal').count(), 0);
+    await page.getByRole('button', { name: 'Ver detalhes da avaliação' }).click();
+    await page.getByText(/Sem referência sincronizada/).waitFor();
+    await page.getByText('Expressividade', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Tentar Novamente' }).click();
     await page.getByRole('button', { name: 'Começar a Cantar' }).click();
     await page.getByText(/Microfone: nota A4 detectada/).waitFor();
+    await page.getByText('Siga a melodia').waitFor();
+    await page.getByText(/Sync: .*0.5s/).waitFor();
     await page.waitForTimeout(1800);
     await page.evaluate(() => window.endTestVideo());
     await page.getByText('Como foi o seu show').waitFor();
+    await page.getByText(/Confiança da avaliação alta/).waitFor();
+    await page.getByText('Composição da nota').waitFor();
     assert.equal(requests.length, 3);
+    assert.equal(requests[2].melodyOffset, 0.5);
+    assert.equal(rankingWrites.length, 1);
+    assert.deepEqual(rankingWrites[0], { playerName: 'Teste', songCode: 'TEST', rankingTicket: 'test-ticket' });
+    assert.deepEqual(errors, []);
     assert.equal(requests[2].completed, true);
     assert.ok(requests[2].pitchStats.validSamples >= 10);
     assert.ok(await page.evaluate(() => window.testTracks.every(track => track.readyState === 'ended')));
   } finally {
     await browser?.close();
     await server.close();
+    process.chdir(cwd);
     await rm(directory, { recursive: true, force: true });
   }
 });

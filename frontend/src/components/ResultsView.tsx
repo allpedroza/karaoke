@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Star, Music2, FileText, Zap, RotateCcw, Home, ChevronDown, ChevronUp, SkipForward } from 'lucide-react';
+import { Star, Music2, FileText, Activity, Mic, Clock, RotateCcw, Home, ChevronDown, ChevronUp, SkipForward } from 'lucide-react';
 import { PerformanceEvaluation, KaraokeVideo, QueueItem } from '../types';
 
 interface ResultsViewProps {
@@ -14,21 +14,16 @@ interface ResultsViewProps {
 export function ResultsView({ evaluation, video, onTryAgain, onNewSong, queue, onPlayNextFromQueue }: ResultsViewProps) {
   const [showDetails, setShowDetails] = useState(false);
 
-  const getScoreColor = (score: number): string => {
-    if (score >= 80) return 'text-green-400';
-    if (score >= 60) return 'text-yellow-400';
-    if (score >= 40) return 'text-orange-400';
-    return 'text-red-400';
-  };
-
-  const getScoreEmoji = (score: number): string => {
-    if (score >= 90) return '🌟';
-    if (score >= 80) return '🎉';
-    if (score >= 70) return '👏';
-    if (score >= 60) return '👍';
-    if (score >= 50) return '💪';
-    return '🎤';
-  };
+  const { overallScore, confidence, dimensions, provisional } = evaluation;
+  const categories = [
+    { key: 'pitch', label: 'Afinação', icon: Music2 },
+    { key: 'rhythm', label: 'Ritmo', icon: Clock },
+    { key: 'lyrics', label: 'Letra', icon: FileText },
+    { key: 'presence', label: 'Presença vocal', icon: Mic },
+    { key: 'expression', label: 'Expressividade', icon: Activity },
+  ] as const;
+  const availableWeight = Object.values(dimensions).reduce((sum, d) => sum + (d.score === null ? 0 : d.weight), 0);
+  const level = { low: 'baixa', medium: 'média', high: 'alta' }[confidence.level];
 
   const getScoreLabel = (score: number): string => {
     if (score >= 90) return 'Extraordinário!';
@@ -52,109 +47,71 @@ export function ResultsView({ evaluation, video, onTryAgain, onNewSong, queue, o
         </p>
       </div>
 
-      {/* Score Principal + Mensagem de Encorajamento */}
       <div className="card text-center py-8">
-        <div className="score-reveal">
-          <div className="text-6xl mb-4">{getScoreEmoji(evaluation.overallScore)}</div>
-          <div className={`text-7xl font-bold ${getScoreColor(evaluation.overallScore)} mb-2`}>
-            {evaluation.overallScore}
+        {overallScore === null ? (
+          <h3 className="text-2xl font-semibold text-theme mb-3">Sem nota geral</h3>
+        ) : (
+          <div className="score-reveal mb-4">
+            <div className="text-7xl font-bold text-karaoke-accent mb-2">{overallScore}</div>
+            <div className="text-xl text-theme-muted mb-3">
+              {provisional ? 'Nota parcial' : getScoreLabel(overallScore)}
+            </div>
+            <div className="flex justify-center gap-1" aria-hidden="true">
+              {Array.from({ length: 5 }, (_, i) => (
+                <Star key={i} className={`w-7 h-7 ${i < Math.round(overallScore / 20) ? 'text-yellow-400 fill-yellow-400' : 'text-gray-500'}`} />
+              ))}
+            </div>
           </div>
-          <div className="text-2xl text-theme-muted mb-4">
-            {evaluation.provisional ? "Estimativa parcial" : getScoreLabel(evaluation.overallScore)}
-          </div>
-          <div className="flex justify-center gap-1 mb-6">
-            {[...Array(5)].map((_, i) => (
-              <Star
-                key={i}
-                className={`w-8 h-8 ${
-                  i < Math.round(evaluation.overallScore / 20)
-                    ? 'text-yellow-400 fill-yellow-400'
-                    : 'text-gray-600'
-                }`}
-              />
-            ))}
-          </div>
-
-          {evaluation.provisional && (
-            <p className="text-sm text-yellow-400 mb-4">Avaliação parcial — referência, transcrição ou duração incompletas. Apenas dimensões disponíveis contribuem para a nota; esta sessão não entra no ranking.</p>
+        )}
+        <div className="max-w-lg mx-auto">
+          <p className="text-theme font-medium">Confiança da avaliação {level} · {confidence.index}/100</p>
+          <p className="text-sm text-theme-muted mt-1">O índice mede a qualidade dos dados disponíveis para avaliar o canto.</p>
+          {provisional && (
+            <div className="mt-4 rounded-xl bg-theme-secondary text-left p-4">
+              <p className="font-semibold text-theme">Esta sessão fica fora do ranking.</p>
+              <ul className="list-disc pl-4 mt-2 space-y-1 text-sm text-theme-muted">
+                {confidence.reasons.map(reason => <li key={reason}>{reason}</li>)}
+              </ul>
+            </div>
           )}
-          <p className="text-xs text-theme-muted mb-4">{evaluation.feedbackSource === 'claude' ? 'Nota calculada pelos dados de captura • Incentivo por IA' : 'Nota e feedback calculados localmente'}</p>
-          {/* Mensagem de Encorajamento - Logo abaixo do score */}
-          <div className="max-w-lg mx-auto px-4 py-4 rounded-xl bg-gradient-to-r from-karaoke-accent/20 to-purple-500/20 border border-karaoke-accent/30">
-            <p className="text-lg text-theme font-medium">
-              {evaluation.encouragement}
-            </p>
-          </div>
+          <p className="text-theme mt-4">{evaluation.encouragement}</p>
+          {evaluation.feedbackSource === 'claude' && <p className="text-xs text-theme-muted mt-1">Incentivo gerado por IA</p>}
         </div>
       </div>
 
-      {/* Resumo das Dimensões (Barras) */}
       <div className="card">
-        <div className="grid grid-cols-3 gap-4 mb-4">
-          <ScoreBar
-            icon={<Music2 className="w-5 h-5" />}
-            label="Tom"
-            score={evaluation.dimensions.pitch.score}
-            color="green"
-          />
-          <ScoreBar
-            icon={<FileText className="w-5 h-5" />}
-            label="Letra"
-            score={evaluation.dimensions.lyrics.score}
-            color="blue"
-          />
-          <ScoreBar
-            icon={<Zap className="w-5 h-5" />}
-            label="Energia"
-            score={evaluation.dimensions.energy.score}
-            color="orange"
-          />
+        <h3 className="text-theme font-semibold mb-4">{overallScore === null ? 'Diagnóstico da gravação' : 'Composição da nota'}</h3>
+        <div className="space-y-4">
+          {categories.map(({ key, label, icon: Icon }) => {
+            const { score, weight, detail, estimated } = dimensions[key];
+            return (
+              <div key={key}>
+                <div className="flex items-center gap-2 text-theme text-sm">
+                  <Icon className="w-4 h-4 text-karaoke-accent" />
+                  <span className="font-medium">{label}</span>
+                  {overallScore !== null && score !== null && (
+                    <span className="text-xs text-theme-muted">{Number((weight * 100 / availableWeight).toFixed(2)).toLocaleString('pt-BR')}%</span>
+                  )}
+                  <span className="ml-auto font-semibold tabular-nums">{score === null ? 'Indisponível' : overallScore === null ? `${score}%` : `${score}/100`}</span>
+                </div>
+                {score !== null && (
+                  <div className="h-2 mt-2 rounded-full bg-gray-500/20 overflow-hidden">
+                    <div className="h-full bg-karaoke-accent" style={{ width: `${score}%` }} />
+                  </div>
+                )}
+                {estimated && !showDetails && <p className="text-xs text-theme-muted mt-1">Cobertura estimada pela quantidade de palavras reconhecidas.</p>}
+                {showDetails && <p className="text-sm text-theme-muted mt-2">{detail}</p>}
+              </div>
+            );
+          })}
         </div>
-
-        {/* Botão para expandir/colapsar detalhes */}
         <button
           onClick={() => setShowDetails(!showDetails)}
-          className="w-full flex items-center justify-center gap-2 py-3 text-theme-muted hover:text-theme transition-colors border-t border-theme mt-4"
+          aria-expanded={showDetails}
+          className="w-full flex items-center justify-center gap-2 mt-5 pt-4 text-sm text-theme-muted hover:text-theme border-t border-theme"
         >
-          {showDetails ? (
-            <>
-              <ChevronUp className="w-5 h-5" />
-              Ocultar detalhes
-            </>
-          ) : (
-            <>
-              <ChevronDown className="w-5 h-5" />
-              Ver detalhes da avaliação
-            </>
-          )}
+          {showDetails ? <><ChevronUp className="w-5 h-5" />Ocultar detalhes</> : <><ChevronDown className="w-5 h-5" />Ver detalhes da avaliação</>}
         </button>
-
-        {/* Detalhes expandidos */}
-        {showDetails && (
-          <div className="mt-4 pt-4 border-t border-theme space-y-4 animate-fadeIn">
-            <DetailCard
-              icon={<Music2 className="w-5 h-5" />}
-              title="Tom"
-              score={evaluation.dimensions.pitch.score}
-              detail={evaluation.dimensions.pitch.detail}
-              color="text-[var(--color-flag-green)]"
-            />
-            <DetailCard
-              icon={<FileText className="w-5 h-5" />}
-              title="Letra"
-              score={evaluation.dimensions.lyrics.score}
-              detail={evaluation.dimensions.lyrics.detail}
-              color="text-blue-400"
-            />
-            <DetailCard
-              icon={<Zap className="w-5 h-5" />}
-              title="Energia"
-              score={evaluation.dimensions.energy.score}
-              detail={evaluation.dimensions.energy.detail}
-              color="text-orange-400"
-            />
-          </div>
-        )}
       </div>
 
       {/* Botões de Ação */}
@@ -191,75 +148,6 @@ export function ResultsView({ evaluation, video, onTryAgain, onNewSong, queue, o
             {queue.length > 0 ? 'Escolher Outra' : 'Escolher Outra Música'}
           </button>
         </div>
-      </div>
-    </div>
-  );
-}
-
-interface ScoreBarProps {
-  icon: React.ReactNode;
-  label: string;
-  score: number | null;
-  color: 'purple' | 'blue' | 'orange' | 'green';
-}
-
-function ScoreBar({ icon, label, score, color }: ScoreBarProps) {
-  const colorClasses = {
-    purple: 'text-purple-400',
-    blue: 'text-blue-400',
-    orange: 'text-orange-400',
-    green: 'text-[var(--color-flag-green)]',
-  };
-
-  const getBarColor = (s: number): string => {
-    if (color === 'blue') return 'bg-blue-400';
-    if (s >= 80) return 'bg-green-500';
-    if (s >= 60) return 'bg-yellow-500';
-    if (s >= 40) return 'bg-orange-500';
-    return 'bg-red-500';
-  };
-
-  return (
-    <div className="text-center">
-      <div className={`flex items-center justify-center gap-2 mb-2 ${colorClasses[color]}`}>
-        {icon}
-        <span className="font-medium text-sm">{label}</span>
-      </div>
-      <div
-        className={`text-2xl font-bold mb-2 ${
-          color === 'green' ? 'text-[var(--color-flag-green)]' : 'text-theme'
-        }`}
-      >
-        {score ?? "—"}
-      </div>
-      <div className="h-2 bg-gray-700 rounded-full overflow-hidden">
-        <div
-          className={`h-full ${color === 'green' ? 'bg-[var(--color-flag-green)]' : getBarColor(score ?? 0)} transition-all duration-1000`}
-          style={{ width: `${score ?? 0}%` }}
-        />
-      </div>
-    </div>
-  );
-}
-
-interface DetailCardProps {
-  icon: React.ReactNode;
-  title: string;
-  score: number | null;
-  detail: string;
-  color: string;
-}
-
-function DetailCard({ icon, title, score, detail, color }: DetailCardProps) {
-  return (
-    <div className="flex items-start gap-4 p-4 rounded-lg bg-theme-secondary">
-      <div className={`${color} mt-1`}>{icon}</div>
-      <div className="flex-1">
-        <div className="flex items-center justify-between mb-2">
-          <h4 className="font-semibold text-theme">{title}</h4>
-          <span className={`font-bold ${color}`}>{score === null ? "Não avaliado" : `${score}/100`}</span>
-        </div>
-        <p className="text-sm text-theme-muted leading-relaxed">{detail}</p>
       </div>
     </div>
   );

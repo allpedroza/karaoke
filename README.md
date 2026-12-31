@@ -1,13 +1,13 @@
 # CantaAI, o seu Karaoke alimentado com IA 🎤
 
-O CantaAI é uma aplicação de karaokê que utiliza IA generativa para avaliar a performance e a animação do cantor. Chega de avaliações aleatórias no seu Karaokê.
+O CantaAI avalia o canto a partir do áudio do microfone e de referências locais. A IA pode personalizar o incentivo final.
 
 ## Funcionalidades
 
 - 🎬 **Player de Vídeo**: Integração com vídeos de karaokê do YouTube
 - 🎙️ **Gravação de Áudio**: Captura a voz do usuário enquanto canta
 - 🤖 **Avaliação baseada em captura**: Pontuação determinística e feedback opcional pelo Claude
-- 📊 **Pontuação Detalhada**: Afinação, cobertura estimada da transcrição e presença vocal
+- 📊 **Pontuação Detalhada**: Afinação, ritmo, letra, presença vocal e expressividade
 - 🏆 **Histórico**: Acompanhe sua evolução ao longo do tempo
 
 ## Arquitetura
@@ -44,7 +44,7 @@ karaoke-ai/
 
 ### Pré-requisitos
 
-- Node.js 18+
+- Node.js 20+
 - npm (o projeto usa workspaces)
 - Chave de API do Anthropic Claude (opcional; apenas para personalizar o feedback)
 - Ambiente com suporte a SQLite (o backend usa `better-sqlite3`)
@@ -117,18 +117,39 @@ npm run start
 
 - `GET /api/health`: verificação de status do servidor.
 - `POST /api/evaluate`: recebe `songCode`, `transcription` (opcional), `recordingDuration`, `completed`, `melodyOffset` e `pitchStats.frames` (tempo no vídeo, frequência e RMS). Rejeita captura sem evidência vocal suficiente.
-- `GET /api/videos`: catálogo de músicas e vídeos disponíveis para o frontend.
+- `POST /api/rankings/session` recebe `playerName`, `songCode` e o `rankingTicket` devolvido por uma avaliação elegível. O servidor determina a nota. O comprovante é válido uma vez, por cinco minutos, na mesma instância do backend. A memória guarda até 1.000 comprovantes e é limpa ao reiniciar. Atualize frontend e backend juntos, pois clientes antigos enviavam a nota diretamente.
+- `GET /api/videos/catalog`: catálogo de músicas e vídeos disponíveis para o frontend.
 
 ## Como Funciona a Avaliação
 
 1. A gravação só inicia o vídeo após obter permissão, abrir o microfone e preparar o Web Audio. O microfone precisa de **HTTPS ou localhost**; abrir o frontend em um IP da rede local por HTTP normalmente não permite captura.
 2. O Web Audio mede pitch a cada 100 ms durante a reprodução. Pausas e buffering não geram amostras de pitch. O MediaRecorder grava em formato suportado pelo navegador; o arquivo fica local (não é enviado à API).
 3. A Web Speech API, quando disponível, tenta reconhecer palavras no idioma da música. Pode depender do serviço de reconhecimento do navegador. A ausência de transcrição não impede a avaliação acústica; a dimensão de letra fica indisponível.
-4. A pontuação usa pesos Tom 45%, Letra 35%, Energia 20%. Se uma dimensão estiver indisponível, os pesos restantes são normalizados. Tom usa o mapa de referência já disponível no catálogo, sincronizado pelo offset; outra oitava é aceita. Sem mapa sincronizado, Tom fica indisponível e a proximidade a notas temperadas é mostrada apenas como diagnóstico, fora da nota. Letra estima cobertura pela duração (não compara a letra original); Energia mede presença vocal, não emoção.
-5. Claude personaliza o incentivo, sem determinar a nota. Sem chave válida ou em caso de falha, a mesma nota e um feedback local são retornados.
-6. Avaliações sem referência alinhada, sem transcrição, com cobertura insuficiente do mapa ou interrompidas são provisórias e não entram no ranking. O ranking histórico não foi recalculado.
+4. A barra e a avaliação usam o tempo do vídeo somado ao ajuste de sincronização. O player avisa quando a música está em modo treino, sem mapa. Em uma instalação com banco vazio, as músicas começam nesse modo. Os mapas locais existentes continuam válidos se contiverem notas com início, fim, frequência e confiança de extração.
+5. O backend calcula a nota de forma determinística. O Claude pode personalizar o incentivo nas sessões com nota. A falta de chave ou de resposta da IA mantém a nota e o incentivo local.
 
-**Limitações:** o detector é monofônico; caixas de som, backing vocals e ruído podem contaminar a entrada. Use fones ou mantenha o microfone distante das caixas. A qualidade da comparação depende da qualidade e sincronização do mapa existente e da versão do vídeo. O indicador de afinação é aproximado. Não há verificação da letra original nem reconhecimento confiável de coro.
+### Dimensões
+
+| Dimensão | Peso | Medição |
+| --- | ---: | --- |
+| Afinação | 40% | Acertos em janelas de 100 ms da referência, inclusive em outra oitava. Até meio semitom de desvio recebe crédito integral. A partir de 1,5 semitom o crédito é zero. Omissões ficam sem crédito. |
+| Ritmo | 25% | Entradas e mudanças estáveis de altura pareadas uma vez cada. Até 100 ms de diferença recebe crédito integral, 200 e 300 ms recebem crédito parcial. Entradas extras e ausentes reduzem a nota. |
+| Letra | 20% | Com texto local, compara a sequência das palavras reconhecidas. Sem texto, estima cobertura a 20 palavras por minuto quando há pelo menos três palavras e duas distintas. A interface identifica a estimativa. |
+| Presença vocal | 10% | Fração dos trechos da referência com sinal tonal. Em modo treino o diagnóstico considera a gravação inteira. |
+| Expressividade | 5% | Dinâmica do volume nos trechos cantados, pela distância entre os percentis 10 e 90 do RMS em dB. O crédito chega ao máximo em 12 dB. |
+
+A média usa os pesos das dimensões disponíveis, renormalizados para 100%. Para comparar a letra, configure `KARAOKE_LYRICS_DIR` com uma pasta local fora do repositório contendo textos autorizados em UTF-8, por exemplo `0001.txt` para o código 0001. Informe o texto na ordem cantada, com repetições. A comparação ignora pontuação, acentos e caixa. Usa duas vezes o tamanho da maior subsequência comum, dividido pela soma dos comprimentos em palavras. Acima de 2.000 palavras em qualquer texto, a dimensão fica indisponível. Nenhuma letra é baixada nem enviada ao Claude.
+
+### Índice de confiança
+
+O índice é uma heurística de suficiência dos dados. A qualidade da execução musical é avaliada separadamente. Os limites são iniciais, sujeitos a calibração com vozes e microfones reais.
+
+- A cobertura temporal do mapa vale até 30 pontos, a confiança média da extração do mapa até 25, a duração de sinal nos trechos esperados até 20 (10 s), a presença até 15 (50% dos trechos) e a disponibilidade textual até 10 (10 com referência, 5 com estimativa).
+- **0 a 64** dá apenas diagnóstico, com `overallScore: null`. O índice fica limitado a 64 sem mapa utilizável, com média de confiança da referência abaixo de 0,60, menos de 60% de cobertura, menos de três entradas de referência, menos de 5 s de sinal nos trechos avaliáveis, presença abaixo de 25%, altura quase constante ou nível excessivo. Menos de dez janelas vocais distintas de 100 ms resulta em HTTP 422.
+- **65 a 79** dá nota parcial fora do ranking. O índice fica limitado a 79 se a sessão terminar manualmente, se faltar transcrição utilizável ou se a cobertura do mapa ficar abaixo de 80%.
+- **80 a 100** permite registro no ranking. A estimativa de cobertura da letra pode contribuir mesmo quando não há texto local. O ranking histórico é preservado.
+
+O detector é monofônico. Não separa o cantor de caixas de som, outras vozes ou instrumentos. Use fones ou mantenha o microfone distante das caixas. A qualidade depende da versão da música e do alinhamento do mapa. Variação de intensidade é apenas um indicador de dinâmica vocal. O reconhecimento de fala pode perder palavras ou incluir som ambiente.
 
 ### Testes de regressão
 
@@ -140,7 +161,7 @@ npm run test:browser      # Chromium com microfone virtual, YouTube/Claude simul
 # Alternativa: CHROMIUM_PATH=/caminho/do/chromium npm run test:browser
 ```
 
-O teste de navegador usa somente um sinal de teste sintético (não baixa ou reproduz músicas); verifica permissão negada, captura, pausa, transcrição final, liberação, retry e envio único automático.
+O Chromium usa sinal sintético, YouTube e reconhecimento de voz simulados. O teste verifica permissão negada, pausa, transcrição final, liberação do microfone, reenvio, diagnóstico sem nota e registro único de uma avaliação elegível de teste.
 
 ## Licença
 

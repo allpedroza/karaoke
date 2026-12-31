@@ -9,15 +9,16 @@ interface EvaluationInput extends EvaluateRequest {
   artist: string;
   language: string;
   referenceNotes?: ReferenceNote[];
+  referenceLyrics?: string;
   storedOffset?: number;
 }
 
 // Claude só personaliza o incentivo. A nota é calculada com evidências mensuráveis,
 // inclusive quando a API não está configurada, falha ou devolve JSON inválido.
 export async function evaluateWithClaude(input: EvaluationInput): Promise<PerformanceEvaluation> {
-  const result = scorePerformance(input, input.referenceNotes, input.storedOffset);
+  const result = scorePerformance(input, input.referenceNotes, input.storedOffset, input.referenceLyrics);
   const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) return result;
+  if (!apiKey || result.overallScore === null) return result;
   try {
     const client = new Anthropic({ apiKey, timeout: 12000, maxRetries: 0 });
     const response = await client.messages.create({
