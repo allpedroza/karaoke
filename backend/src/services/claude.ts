@@ -20,12 +20,12 @@ export async function evaluateWithClaude(input: EvaluationInput): Promise<Perfor
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey || result.overallScore === null) return result;
   try {
-    const client = new Anthropic({ apiKey, timeout: 12000, maxRetries: 0 });
+    const client = new Anthropic({ apiKey, timeout: 2500, maxRetries: 0 });
     const response = await client.messages.create({
       model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-20250514',
       max_tokens: 200,
       temperature: 0.4,
-      system: 'Você é um jurado de karaokê encorajador. Responda somente JSON com a chave encouragement (até 300 caracteres). Use os dados fornecidos e não altere notas, não afirme ter ouvido áudio ou conferido a letra, nem faça afirmações sem evidência.',
+      system: 'Você anima uma roda de karaokê entre amigos. Em uma frase curta e divertida, celebre a participação. Se houver um ponto forte, destaque-o. Evite críticas, comparações, números e conselhos técnicos. Responda somente JSON com a chave encouragement (até 300 caracteres). Use os dados fornecidos e não altere notas, não afirme ter ouvido áudio ou conferido a letra, nem faça afirmações sem evidência.',
       messages: [{
         role: 'user',
         content: JSON.stringify({

@@ -17,7 +17,7 @@ function input(frequency = 440, count = 50): EvaluateRequest {
 test('compara a nota correta, oitava e nota errada', () => {
   assert.equal(compareReference(frames(), reference, 0)?.pitch, 100);
   assert.equal(compareReference(frames(220), reference, 0)?.pitch, 100);
-  assert.equal(compareReference(frames(466.16), reference, 0)?.pitch, 50);
+  assert.equal(compareReference(frames(466.16), reference, 0)?.pitch, 83);
   assert.equal(compareReference(frames(523.25), reference, 0)?.pitch, 0);
 });
 test('períodos sem dados e gravações parciais não recebem nota cheia', () => {
@@ -96,7 +96,7 @@ test('desafinar reduz a nota em 40 pontos e mantém a confiança da medição', 
 test('atraso reduz ritmo, offset corrige e entradas extras são penalizadas', () => {
   const late = capture();
   late.pitchStats.frames.forEach(f => f.time += 0.4);
-  assert.equal(scorePerformance(late, targets).dimensions.rhythm.score, 0);
+  assert.equal(scorePerformance(late, targets).dimensions.rhythm.score, 33);
   assert.equal(scorePerformance(late, targets, -0.4).dimensions.rhythm.score, 100);
   const extra = capture();
   extra.pitchStats.frames.slice(5, 10).forEach(f => f.frequency = 330);
@@ -162,4 +162,26 @@ test('som fora dos trechos de referência não disfarça tom constante durante o
   data.pitchStats.frames.push(...frames(220).map(f => ({ ...f, time: f.time + 12 })));
   data.pitchStats.frames.slice(0, 120).forEach(f => f.frequency = 330);
   assert.equal(scorePerformance(data, targets).overallScore, null);
+});
+
+test('pequenas variações no tom e no tempo recebem crédito integral', () => {
+  const data = capture();
+  data.pitchStats.frames.forEach(f => { f.time += 0.2; f.frequency *= 2 ** (0.7 / 12); });
+  assert.equal(scorePerformance(data, targets).dimensions.rhythm.score, 100);
+  assert.equal(compareReference(frames(440 * 2 ** (-0.7 / 12)), reference, 0)?.pitch, 100);
+  data.pitchStats.frames.forEach(f => { f.time += 0.4; });
+  assert.equal(scorePerformance(data, targets).dimensions.rhythm.score, 0);
+});
+
+test('tempo de participação sem guia ignora silêncio, duplicatas, sinal saturado e tom fixo', () => {
+  const data = capture();
+  data.pitchStats.frames.slice(0, 30).forEach(f => { f.frequency = 0; f.rms = 0; });
+  data.pitchStats.frames.push(...data.pitchStats.frames);
+  const free = scorePerformance(data);
+  assert.equal(free.vocalSeconds, 9);
+  assert.equal(free.overallScore, null);
+  assert.equal(free.provisional, true);
+  assert.equal(scorePerformance(input(220, 100)).vocalSeconds, null);
+  data.pitchStats.frames.forEach(f => { f.rms = 1; });
+  assert.equal(scorePerformance(data).vocalSeconds, null);
 });

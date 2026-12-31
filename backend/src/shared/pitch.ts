@@ -42,3 +42,9 @@ export function frequencyToNote(frequency: number) {
   const names = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   return { note: names[rounded % 12] + (Math.floor(rounded / 12) - 1), cents: Math.round((midi - rounded) * 100) };
 }
+
+// A barra ao vivo e o resultado dão a mesma margem para pequenas variações.
+export function pitchCredit(semitones: number) {
+  const distance = Math.abs(semitones - 12 * Math.round(semitones / 12));
+  return Math.max(0, Math.min(1, (2.25 - distance) / 1.5));
+}

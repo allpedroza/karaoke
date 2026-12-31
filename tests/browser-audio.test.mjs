@@ -43,6 +43,7 @@ test('captura real simulada, permissão negada, pausa, retry, fim único e liber
     });
     const context = await browser.newContext({ permissions: ['microphone'] });
     const page = await context.newPage();
+    page.setDefaultTimeout(10000);
     const requests = [];
     const rankingWrites = [];
     let guide = null, polls = 0;
@@ -53,6 +54,11 @@ test('captura real simulada, permissão negada, pausa, retry, fim único e liber
       if (url.hostname !== '127.0.0.1' || url.pathname.includes('/sounds/')) return route.abort();
       if (!url.pathname.startsWith('/api/')) return route.continue();
       const json = (data, status = 200) => route.fulfill({ status, json: data });
+      if (url.pathname === '/api/videos/search') return json([{
+        id: 'other', code: 'NEXT', title: 'Outra música', thumbnail: '/microphone.svg',
+        artist: 'Fixture', song: 'Outra música', language: 'pt-BR', genre: 'Teste', duration: '0:12',
+      }]);
+      if (url.pathname === '/api/melody/NEXT/prepare') return json({ status: 'missing' });
       if (url.pathname === '/api/videos/catalog') return json([{
         id: 'fixture', code: 'TEST', title: 'Teste de captura', thumbnail: '/microphone.svg',
         artist: 'Fixture', song: 'Teste de captura', language: 'pt-BR', genre: 'Teste', duration: '0:12',
@@ -86,9 +92,11 @@ test('captura real simulada, permissão negada, pausa, retry, fim único e liber
       // Sem fullscreen para inspecionar os controles no navegador headless.
       Element.prototype.requestFullscreen = async () => { throw Error('fullscreen desabilitado no teste'); };
       let denied = true;
+      window.micRequests = 0;
       window.testTracks = [];
       const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       navigator.mediaDevices.getUserMedia = async constraints => {
+        window.micRequests++;
         if (denied) { denied = false; throw new DOMException('denied', 'NotAllowedError'); }
         const stream = await original(constraints);
         window.testTracks.push(...stream.getTracks());
@@ -132,10 +140,18 @@ test('captura real simulada, permissão negada, pausa, retry, fim único e liber
     await preparation;
     await page.getByPlaceholder('Seu nome ou apelido').fill('Teste');
     await page.getByRole('button', { name: /Começar!/ }).click();
-    await page.getByText(/Modo treino/).waitFor();
+    await page.getByText(/Rodada livre!/).waitFor();
     await page.getByRole('button', { name: 'Começar a Cantar' }).click();
     await page.getByText(/Permissão do microfone negada/).waitFor();
     assert.equal(await page.evaluate(() => window.playerPlays), 0);
+    await page.getByRole('button', { name: 'Cantar sem microfone' }).click();
+    await page.getByText(/Sem microfone ·/).waitFor();
+    assert.equal(await page.evaluate(() => window.micRequests), 1);
+    assert.equal(await page.getByText(/Permissão do microfone negada/).count(), 0);
+    await page.evaluate(() => window.endTestVideo());
+    await page.getByText('Palmas para Teste!').waitFor();
+    assert.equal(requests.length, 0);
+    await page.getByRole('button', { name: 'Pedir bis' }).click();
     await page.getByRole('button', { name: 'Começar a Cantar' }).click();
     await page.getByText(/Microfone: nota A4 detectada/).waitFor({ timeout: 12000 });
     await page.waitForTimeout(1700);
@@ -153,22 +169,23 @@ test('captura real simulada, permissão negada, pausa, retry, fim único e liber
     assert.equal(requests[0].completed, false);
     assert.ok(await page.evaluate(() => window.testTracks.every(track => track.readyState === 'ended')));
     await page.getByRole('button', { name: 'Avaliar Agora' }).click();
-    await page.getByText('Como foi o seu show').waitFor();
+    await page.getByText('Palmas para Teste!').waitFor();
     assert.deepEqual(requests[0], requests[1], 'retry preserva os dados finalizados');
     assert.equal(rankingWrites.length, 0);
-    await page.getByText('Sem nota geral').waitFor();
-    await page.getByText(/Confiança da avaliação baixa/).waitFor();
-    await page.getByText('Diagnóstico da gravação').waitFor();
+    assert.equal(await page.getByText(/Confiança da avaliação/).isVisible(), false);
+    assert.equal(await page.getByText(/de voz detectada/).count(), 0);
     assert.equal(await page.locator('.score-reveal').count(), 0);
-    await page.getByRole('button', { name: 'Ver detalhes da avaliação' }).click();
+    await page.getByText('Ver detalhes da avaliação').click();
+    await page.getByText(/Confiança da avaliação baixa/).waitFor();
     await page.getByText(/Sem referência sincronizada/).waitFor();
     await page.getByText('Expressividade', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Tentar Novamente' }).click();
-    await page.getByText(/Modo treino/).waitFor();
+    await page.getByRole('button', { name: 'Pedir bis' }).click();
+    await page.getByText(/Rodada livre!/).waitFor();
+    await page.getByText('Configurar guia vocal').click();
     await page.getByLabel('Arquivo da guia vocal').setInputFiles({
       name: 'teste.wav', mimeType: 'audio/wav', buffer: signalWave(true),
     });
-    await page.getByText('Mapa melódico disponível para avaliação.').waitFor({ timeout: 10000 });
+    await page.getByText(/Guia pronta!/).waitFor({ timeout: 10000 });
     assert.equal(polls, 1);
     assert.deepEqual(Object.keys(guide).sort(), ['duration', 'notes']);
     assert.equal(guide.notes.length, 12);
@@ -180,7 +197,11 @@ test('captura real simulada, permissão negada, pausa, retry, fim único e liber
     await page.getByText(/Sync: .*0.5s/).waitFor();
     await page.waitForTimeout(1800);
     await page.evaluate(() => window.endTestVideo());
-    await page.getByText('Como foi o seu show').waitFor();
+    await page.getByText('Palmas para Teste!').waitFor();
+    await page.getByText('Nota da rodada').waitFor();
+    await page.getByText(/12 s de voz detectada/).waitFor();
+    assert.equal(await page.getByText(/Confiança da avaliação/).isVisible(), false);
+    await page.getByText('Ver detalhes da avaliação').click();
     await page.getByText(/Confiança da avaliação alta/).waitFor();
     await page.getByText('Composição da nota').waitFor();
     assert.equal(requests.length, 3);
@@ -191,6 +212,30 @@ test('captura real simulada, permissão negada, pausa, retry, fim único e liber
     assert.equal(requests[2].completed, true);
     assert.ok(requests[2].pitchStats.validSamples >= 10);
     assert.ok(await page.evaluate(() => window.testTracks.every(track => track.readyState === 'ended')));
+    // Sem nome nem microfone, o vídeo e a fila continuam funcionando sem avaliação.
+    const before = await page.evaluate(() => window.micRequests);
+    await page.getByRole('button', { name: 'Escolher Outra Música' }).click();
+    await page.getByRole('button', { name: /Teste de captura/ }).click();
+    await page.getByRole('button', { name: /Começar!/ }).click();
+    await page.getByRole('button', { name: 'Cantar sem microfone' }).click();
+    await page.getByRole('button', { name: 'Pausar', exact: true }).click();
+    await page.getByRole('button', { name: 'Continuar', exact: true }).click();
+    await page.getByRole('button', { name: /Fila \(0/ }).click();
+    await page.getByRole('button', { name: '+ Fila' }).click();
+    await page.getByPlaceholder('Nome do cantor').fill('Dupla');
+    await page.getByPlaceholder('Nome do cantor').press('Enter');
+    await page.getByText('1/5 na fila').waitFor();
+    await page.evaluate(() => window.endTestVideo());
+    await page.getByText('Palmas pra galera!').waitFor();
+    assert.equal(await page.getByText('Ver detalhes da avaliação').count(), 0);
+    await page.getByRole('button', { name: /Próxima: Outra música/ }).click();
+    await page.getByRole('button', { name: 'Cantar sem microfone' }).click();
+    await page.getByRole('button', { name: 'Finalizar', exact: true }).click();
+    await page.getByText('Palmas para Dupla!').waitFor();
+    assert.equal(requests.length, 3);
+    assert.equal(rankingWrites.length, 1);
+    assert.equal(await page.evaluate(() => window.micRequests), before);
+    assert.deepEqual(errors, []);
   } finally {
     await browser?.close();
     await server.close();

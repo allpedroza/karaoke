@@ -44,6 +44,7 @@ export interface DimensionScore {
 
 export interface PerformanceEvaluation {
   overallScore: number | null;
+  vocalSeconds: number | null;
   confidence: { index: number; level: 'low' | 'medium' | 'high'; reasons: string[] };
   rankingTicket?: string;
   dimensions: Record<'pitch' | 'rhythm' | 'lyrics' | 'presence' | 'expression', DimensionScore>;

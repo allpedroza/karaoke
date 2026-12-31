@@ -12,7 +12,7 @@ import { TopSongsPanel } from './components/TopSongsPanel';
 import { TopSingersPanel } from './components/TopSingersPanel';
 import { KaraokeVideo, AppState, PerformanceData, QueueItem } from './types';
 import { evaluatePerformance, recordSession, addNewSong, getNextSongCode, importSongs } from './services/api';
-import { startDrumRollLoop, playScoreSound, stopAllSounds } from './services/soundEffects';
+import { startDrumRollLoop, stopAllSounds } from './services/soundEffects';
 
 function App() {
   const [state, setState] = useState<AppState>({
@@ -126,7 +126,6 @@ function App() {
         data.completed
       );
 
-      // Parar drum roll e tocar som baseado na nota
       stopAllSounds();
 
       setState(prev => ({
@@ -142,9 +141,6 @@ function App() {
           .catch(() => setState(prev => prev.evaluation === evaluation
             ? { ...prev, error: 'Não foi possível registrar a nota no ranking.' } : prev));
       }
-      if (overallScore !== null) {
-        setTimeout(() => { playScoreSound(overallScore).catch(() => {}); }, 500);
-      }
       return true;
     } catch (error) {
       console.error('Error evaluating performance:', error);
@@ -156,6 +152,10 @@ function App() {
       }));
       return false;
     }
+  };
+
+  const handleFinishWithoutScore = () => {
+    setState(prev => ({ ...prev, currentView: 'results', evaluation: null, isLoading: false, error: null }));
   };
 
   const handleTryAgain = () => {
@@ -290,14 +290,8 @@ function App() {
             <div className="text-center max-w-2xl mx-auto">
               <img src="/cantai_logo.png" alt="CantAI" className="h-48 md:h-56 mx-auto mb-6" />
               <p className="text-theme-muted text-lg">
-                Escolha uma música do catálogo, cante junto com o vídeo e receba uma avaliação
-                personalizada da sua performance usando inteligência artificial.
+                Escolha uma música, chame a galera e solte a voz. Vale até cantar só o refrão!
               </p>
-              <div className="flex justify-center gap-6 mt-6 text-sm text-theme-muted">
-                <span className="flex items-center gap-2">🎵 <strong className="text-theme">Tom</strong></span>
-                <span className="flex items-center gap-2">📝 <strong className="text-theme">Letra</strong></span>
-                <span className="flex items-center gap-2">🔥 <strong className="text-theme">Energia</strong></span>
-              </div>
             </div>
 
             {/* Layout com catálogo e rankings */}
@@ -325,6 +319,7 @@ function App() {
             key={state.selectedVideo.code}
             video={state.selectedVideo}
             onFinish={handleFinishSinging}
+            onFinishWithoutScore={handleFinishWithoutScore}
             onBack={handleGoHome}
             isEvaluating={state.isLoading}
             queue={songQueue}
@@ -335,9 +330,10 @@ function App() {
         )}
 
         {/* Results View */}
-        {state.currentView === 'results' && state.evaluation && state.selectedVideo && (
+        {state.currentView === 'results' && state.selectedVideo && (
           <ResultsView
             evaluation={state.evaluation}
+            playerName={playerName}
             video={state.selectedVideo}
             onTryAgain={handleTryAgain}
             onNewSong={handleGoHome}
@@ -350,8 +346,7 @@ function App() {
       {/* Footer */}
       <footer className="border-t border-theme py-6 mt-12 transition-colors duration-300">
         <div className="container mx-auto px-4 text-center text-theme-secondary text-sm">
-          <p>CantAI - Karaokê com avaliação por IA generativa</p>
-          <p className="mt-1">Powered by Claude AI</p>
+          <p>CantAI · Karaokê com a galera</p>
         </div>
       </footer>
 

@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { MelodyMap, MelodyNote } from '../types';
+import { pitchCredit } from '../../../backend/src/shared/pitch';
 import { saveMelodySyncOffset } from '../services/api';
 
 interface SingStarBarProps {
@@ -506,11 +507,11 @@ export function SingStarBar({
       let isOnPitch = false;
       if (activeNote) {
         const difference = userMidi - frequencyToMidi(activeNote.pitch);
-        isOnPitch = Math.abs(difference - 12 * Math.round(difference / 12)) <= 0.5;
+        isOnPitch = pitchCredit(difference) === 1;
       }
 
-      // Cor do indicador (verde se afinado, vermelho se não)
-      const indicatorColor = isOnPitch ? '#22c55e' : '#ef4444';
+      // Destaque positivo ao acompanhar a guia, inclusive em outras oitavas.
+      const indicatorColor = isOnPitch ? '#22c55e' : '#c084fc';
 
       ctx.shadowColor = indicatorColor;
       ctx.shadowBlur = 20;
@@ -669,11 +670,11 @@ export function SingStarBar({
           </div>
           <div className="flex items-center gap-1">
             <div className="w-3 h-3 bg-green-500 rounded-full shadow-lg shadow-green-500/50"></div>
-            <span>Você (afinado)</span>
+            <span>No tom</span>
           </div>
           <div className="flex items-center gap-1">
-            <div className="w-3 h-3 bg-red-500 rounded-full shadow-lg shadow-red-500/50"></div>
-            <span>Você (desafinado)</span>
+            <div className="w-3 h-3 bg-purple-400 rounded-full shadow-lg shadow-red-500/50"></div>
+            <span>Sua voz</span>
           </div>
         </div>
       </div>

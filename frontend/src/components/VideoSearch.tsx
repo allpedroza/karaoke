@@ -57,6 +57,7 @@ export function VideoSearch({ onVideoSelect }: VideoSearchProps) {
     }
   };
 
+  const withGuide = videos.filter(video => video.hasMelodyMap).length;
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-12">
@@ -85,7 +86,8 @@ export function VideoSearch({ onVideoSelect }: VideoSearchProps) {
 
       {videos.length > 0 && (
         <p className="text-sm text-theme-muted" role="status">
-          Mapas melódicos disponíveis em {videos.filter(video => video.hasMelodyMap).length} de {videos.length} músicas exibidas
+          {videos.length === 1 ? '1 música' : `${videos.length} músicas`} pra cantar
+          {withGuide > 0 && ` · ${withGuide} com guia vocal`}
         </p>
       )}
 
@@ -141,7 +143,7 @@ function VideoCard({ video, onSelect, languageLabel }: VideoCardProps) {
         </span>
         {video.hasMelodyMap && (
           <span className="absolute bottom-2 left-2 rounded bg-emerald-900/95 px-2 py-1 text-xs text-white">
-            Mapa disponível
+            Com guia
           </span>
         )}
         {/* Idioma */}

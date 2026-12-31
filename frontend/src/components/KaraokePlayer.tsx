@@ -10,6 +10,7 @@ import { SingStarBar } from './SingStarBar';
 interface KaraokePlayerProps {
   video: KaraokeVideo;
   onFinish: (data: PerformanceData) => Promise<boolean>;
+  onFinishWithoutScore: () => void;
   onBack: () => void;
   isEvaluating: boolean;
   queue: QueueItem[];
@@ -21,6 +22,7 @@ interface KaraokePlayerProps {
 export function KaraokePlayer({
   video,
   onFinish,
+  onFinishWithoutScore,
   onBack,
   isEvaluating,
   queue,
@@ -28,6 +30,7 @@ export function KaraokePlayer({
   onRemoveFromQueue,
   maxQueueSize,
 }: KaraokePlayerProps) {
+  const [singAlong, setSingAlong] = useState(false);
   const [hasStarted, setHasStarted] = useState(false);
   const [autoSubmitted, setAutoSubmitted] = useState(false);
   const submittedRef = useRef(false);
@@ -50,7 +53,7 @@ export function KaraokePlayer({
 
   const {
     isRecording,
-    isPaused,
+    isPaused: recordingPaused,
     isStarting,
     isFinalizing,
     performanceData,
@@ -101,17 +104,28 @@ export function KaraokePlayer({
     }
   }, [onFinish, melodyOffset, exitFullscreen]);
 
+  const finishWithoutScore = useCallback(() => {
+    activeRef.current = false;
+    exitFullscreen();
+    onFinishWithoutScore();
+  }, [exitFullscreen, onFinishWithoutScore]);
+
   // Único caminho automático: aguarda os dados finais do mesmo ciclo de captura.
   const handleVideoEnded = useCallback(async () => {
     if (!activeRef.current || completedRef.current || submittedRef.current) return;
     completedRef.current = true;
+    if (singAlong) return finishWithoutScore();
     exitFullscreen();
     const data = await stopRecording();
+    if (!activeRef.current) return;
+    if (!data?.pitchStats || data.pitchStats.validSamples < 10) return finishWithoutScore();
     await submit(data, true);
-  }, [stopRecording, submit, exitFullscreen]);
+  }, [stopRecording, submit, exitFullscreen, singAlong, finishWithoutScore]);
 
-  const { isApiReady, isReady, currentTime: videoTime, loadVideo, play, pause, seekTo, getPlaybackTime, playerRef } =
+  const { isApiReady, isReady, isPlaying, currentTime: videoTime, loadVideo, play, pause, seekTo, getPlaybackTime, playerRef } =
     useYouTubePlayer({ onVideoEnded: handleVideoEnded });
+  const isPaused = singAlong ? !isPlaying : recordingPaused;
+  const elapsed = singAlong ? Math.floor(videoTime) : duration;
 
   useEffect(() => {
     if (isApiReady) loadVideo(video.id);
@@ -180,10 +194,11 @@ export function KaraokePlayer({
     };
   }, [isDragging, handleDrag, handleDragEnd]);
 
-  const handleStart = async () => {
+  const handleStart = async (withoutMic: boolean) => {
     setSubmissionError(null);
-    const started = await startRecording(getPlaybackTime);
-    if (!started) return;
+    if (withoutMic) resetRecording();
+    else if (!await startRecording(getPlaybackTime)) return;
+    setSingAlong(withoutMic);
     activeRef.current = true;
     completedRef.current = false;
     submittedRef.current = false;
@@ -195,12 +210,18 @@ export function KaraokePlayer({
 
   const handlePause = () => {
     if (isFinalizing) return;
+    if (singAlong) {
+      if (isPaused) play();
+      else pause();
+      return;
+    }
     if (isPaused) { resumeRecording(); play(); }
     else { pause(); pauseRecording(); }
   };
 
   const handleStop = async () => {
     pause();
+    if (singAlong) return finishWithoutScore();
     exitFullscreen();
     await stopRecording();
   };
@@ -220,6 +241,7 @@ export function KaraokePlayer({
     pause();
     seekTo(0);
     resetRecording();
+    setSingAlong(false);
     setHasStarted(false);
     setAutoSubmitted(false);
     setSubmissionError(null);
@@ -245,7 +267,7 @@ export function KaraokePlayer({
     <div className={wrapperClass}>
       {/* Header com info do vídeo */}
       {!isFullscreen && (
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <span className="text-karaoke-accent font-mono text-sm">#{video.code}</span>
             <h2 className="text-2xl font-bold text-theme">{video.song}</h2>
@@ -287,7 +309,7 @@ export function KaraokePlayer({
             <div className="absolute inset-0 bg-black/60 flex items-center justify-center cursor-not-allowed">
               <div className="text-center text-white">
                 <Mic className="w-16 h-16 mx-auto mb-4 opacity-50" />
-                <p className="text-lg">Clique em "Começar a Cantar" para iniciar</p>
+                <p className="text-lg">Tudo pronto pra cantar?</p>
               </div>
             </div>
           )}
@@ -300,7 +322,7 @@ export function KaraokePlayer({
             style={{
               left: pitchBarPosition.x,
               top: pitchBarPosition.y,
-              minWidth: '700px',
+              width: 'min(700px, calc(100vw - 40px))',
               maxWidth: '1000px',
               cursor: isDragging ? 'grabbing' : 'grab',
             }}
@@ -343,11 +365,11 @@ export function KaraokePlayer({
           <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/90 to-transparent p-6">
             {recordingError && <p className="text-red-300 bg-black/70 text-center p-2 rounded mb-2">{recordingError}</p>}
             {recordingWarning && <p className="text-yellow-300 bg-black/70 text-center text-xs p-1 rounded mb-2">{recordingWarning}</p>}
-            <div className="flex items-center justify-between max-w-4xl mx-auto">
+            <div className="flex flex-wrap items-center justify-between max-w-4xl mx-auto">
               {/* Timer e status */}
               <div className="flex items-center gap-4">
-                <div className={`w-4 h-4 rounded-full ${isPaused ? 'bg-yellow-500' : 'bg-red-500 animate-pulse'}`} />
-                <span className="text-white font-mono text-2xl">{formatTime(duration)}</span>
+                {!singAlong && <div className={`w-4 h-4 rounded-full ${isPaused ? 'bg-yellow-500' : 'bg-red-500 animate-pulse'}`} />}
+                <span className="text-white font-mono text-2xl">{formatTime(elapsed)}</span>
               </div>
 
               {/* Controles */}
@@ -389,7 +411,7 @@ export function KaraokePlayer({
               </div>
 
               {/* Info da música */}
-              <div className="text-right text-white">
+              <div className="hidden md:block text-right text-white">
                 <p className="font-semibold">{video.song}</p>
                 <p className="text-sm text-white/70">{video.artist}</p>
               </div>
@@ -434,8 +456,9 @@ export function KaraokePlayer({
       {/* Controles de Gravação (fora do fullscreen) */}
       {!isFullscreen && (
         <div className="card">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-4">
+              {singAlong && <span className="text-theme-muted">Sem microfone · {formatTime(elapsed)}</span>}
               {isRecording && (
                 <div className="flex items-center gap-3">
                   <div className={`w-4 h-4 rounded-full ${isPaused ? 'bg-yellow-500' : 'bg-red-500 animate-pulse'}`} />
@@ -454,7 +477,7 @@ export function KaraokePlayer({
                 </div>
               )}
 
-              {!isRecording && hasStarted && !isEvaluating && (
+              {!singAlong && !isRecording && hasStarted && !isEvaluating && (
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center gap-2 text-green-400">
                     <span>Gravação finalizada ({formatTime(duration)})</span>
@@ -475,21 +498,30 @@ export function KaraokePlayer({
               )}
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               {!hasStarted ? (
-                <button
-                  onClick={handleStart}
-                  disabled={!isReady || isEvaluating || isStarting}
-                  className="btn-primary flex items-center gap-2 text-lg px-8 py-4"
-                >
-                  <Mic className="w-6 h-6" />
-                  {isStarting ? "Aguardando microfone..." : "Começar a Cantar"}
-                </button>
+                <>
+                  <button
+                    onClick={() => handleStart(false)}
+                    disabled={!isReady || isEvaluating || isStarting}
+                    className="btn-primary flex items-center gap-2 text-lg px-8 py-4"
+                  >
+                    <Mic className="w-6 h-6" />
+                    {isStarting ? "Aguardando microfone..." : "Começar a Cantar"}
+                  </button>
+                  <button
+                    onClick={() => handleStart(true)}
+                    disabled={!isReady || isEvaluating || isStarting}
+                    className="btn-secondary flex items-center gap-2"
+                  >
+                    <Play className="w-5 h-5" />Cantar sem microfone
+                  </button>
+                </>
               ) : (
                 <>
                   {isFinalizing ? (
                     <span className="text-theme-muted flex items-center gap-2"><Loader2 className="w-5 h-5 animate-spin" /> Finalizando áudio...</span>
-                  ) : isRecording ? (
+                  ) : isRecording || singAlong ? (
                     <>
                       <button onClick={handlePause} className="btn-secondary flex items-center gap-2">
                         {isPaused ? <><Play className="w-5 h-5" />Continuar</> : <><Pause className="w-5 h-5" />Pausar</>}
@@ -511,6 +543,7 @@ export function KaraokePlayer({
                         <Send className="w-5 h-5" />
                         {autoSubmitted ? 'Enviado!' : 'Avaliar Agora'}
                       </button>
+                      <button onClick={finishWithoutScore} className="btn-secondary">Seguir sem nota</button>
                     </>
                   )}
                 </>
@@ -520,24 +553,28 @@ export function KaraokePlayer({
 
           {!hasStarted && (
             <div className="mt-3 text-sm text-theme-muted" role="status">
-              {isAvailable ? 'Mapa melódico disponível para avaliação.' : isLoading ? (
+              {isAvailable ? 'Guia pronta! Com o microfone, você pode acompanhar a melodia.' : isLoading ? (
                 importing ? 'Analisando a guia vocal neste dispositivo…' : preparing
-                  ? 'Preparando o mapa melódico. Você já pode cantar. A barra será atualizada quando estiver pronto.'
+                  ? 'Preparando a guia. Já pode cantar!'
                   : 'Verificando a referência da música…'
               ) : (
                 <>
-                  <p>{mapError || 'Modo treino. Sem guia vocal, a sessão terá diagnóstico, sem nota geral ou ranking.'}</p>
-                  <div className="mt-3 flex flex-wrap items-center gap-3">
-                    <input hidden ref={guideInput} type="file" accept="audio/*" aria-label="Arquivo da guia vocal"
-                      onChange={event => {
-                        const file = event.target.files?.[0];
-                        event.target.value = '';
-                        if (file) attach(file);
-                      }} />
-                    <button className="btn-secondary text-sm" onClick={() => guideInput.current?.click()}>Adicionar guia vocal</button>
-                    <button className="text-theme underline" onClick={retry}>Verificar novamente</button>
-                  </div>
-                  <p className="mt-2 text-xs">Use uma gravação autorizada de voz isolada, na versão do vídeo, com introdução e pausas. Só o mapa será salvo para os próximos cantores.</p>
+                  <p>Rodada livre! Sem guia, vale soltar a voz sem nota.</p>
+                  <details open={!!mapError} className="mt-2">
+                    <summary className="cursor-pointer">Configurar guia vocal</summary>
+                    {mapError && <p className="mt-2">{mapError}</p>}
+                    <div className="mt-3 flex flex-wrap items-center gap-3">
+                      <input hidden ref={guideInput} type="file" accept="audio/*" aria-label="Arquivo da guia vocal"
+                        onChange={event => {
+                          const file = event.target.files?.[0];
+                          event.target.value = '';
+                          if (file) attach(file);
+                        }} />
+                      <button className="btn-secondary text-sm" onClick={() => guideInput.current?.click()}>Adicionar guia vocal</button>
+                      <button className="text-theme underline" onClick={retry}>Verificar novamente</button>
+                    </div>
+                    <p className="mt-2 text-xs">Use uma gravação autorizada de voz isolada, na versão do vídeo, com introdução e pausas. Só o mapa será salvo para os próximos cantores.</p>
+                  </details>
                 </>
               )}
             </div>
@@ -549,31 +586,6 @@ export function KaraokePlayer({
           )}
           {recordingWarning && <p className="text-yellow-400 text-sm mt-3">{recordingWarning}</p>}
           {isRecording && !isPaused && <p className="text-theme-muted text-sm mt-3">{currentNote ? `Microfone: nota ${currentNote} detectada` : 'Microfone ativo — aguardando sinal vocal'}</p>}
-        </div>
-      )}
-
-      {/* Dicas */}
-      {!hasStarted && !isFullscreen && (
-        <div className="card bg-theme-secondary">
-          <h3 className="font-semibold text-theme mb-3">Dicas para uma boa avaliação:</h3>
-          <ul className="text-sm text-theme-muted space-y-2">
-            <li className="flex items-center gap-2">
-              <span className="text-karaoke-accent">•</span>
-              O vídeo abrirá em tela cheia ao iniciar
-            </li>
-            <li className="flex items-center gap-2">
-              <span className="text-karaoke-accent">•</span>
-              Arraste a barra de afinação para não cobrir a letra
-            </li>
-            <li className="flex items-center gap-2">
-              <span className="text-karaoke-accent">•</span>
-              Cante junto com a letra do vídeo; use fones ou mantenha o microfone longe das caixas de som
-            </li>
-            <li className="flex items-center gap-2">
-              <span className="text-karaoke-accent">•</span>
-              A avaliação será enviada automaticamente ao fim
-            </li>
-          </ul>
         </div>
       )}
 
